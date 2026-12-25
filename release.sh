@@ -45,6 +45,10 @@ else
   [[ "$SIGNATURE" == *"Authority=Developer ID Application:"* && "$SIGNATURE" == *"TeamIdentifier=$TEAM"* ]] \
     || { echo "Not signed with Nook's Developer ID ($TEAM); release cancelled." >&2; exit 1; }
 fi
+# A public build holds no path of this Mac. -a and the C locale: grep passes over binary files otherwise.
+LOCAL_PATHS="$(LC_ALL=C grep -rlaF -e "$PROJECT_DIR" -e "$HOME" "$APP" || [ $? = 1 ])"
+[ -z "$LOCAL_PATHS" ] \
+  || { printf 'These files hold a path of this Mac; release cancelled:\n%s\n' "$LOCAL_PATHS" >&2; exit 1; }
 
 BUILD_NUMBER="$(git rev-list --count HEAD)"
 TAG="v$BUILD_NUMBER"

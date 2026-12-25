@@ -32,9 +32,10 @@ One-time setup on the release Mac (needs the paid Apple Developer Program; the a
    `xcrun notarytool store-credentials nook --apple-id <Apple ID e-mail> --team-id T2KMY2TV9W`
    (another profile name: `NOOK_NOTARY_PROFILE`).
 
-`./release.sh` then builds with a secure timestamp, notarizes the app (zip) and staples it, builds and
-notarizes `Nook.dmg`, checks both with `spctl`, and publishes. Notarization takes a few minutes; on a
-rejection the script prints Apple's log and publishes nothing.
+`./release.sh` then builds with a secure timestamp, stops if a file of the app holds a path of this Mac (the
+build folder or the home folder), notarizes the app (zip) and staples it, builds and notarizes `Nook.dmg`,
+checks both with `spctl`, and publishes. Notarization takes a few minutes; on a rejection the script prints
+Apple's log and publishes nothing.
 
 The DMG window (a dark room lit from the notch: a drop saying "Drag Nook to Applications", glowing chevrons from
 Nook to Applications, a dashed frame around Applications) comes from `dmg/background.tiff` and `dmg/DS_Store`, which

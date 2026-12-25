@@ -31,7 +31,9 @@ swiftc -parse-as-library -target "$ARCH-apple-macosx14.0" -O \
   "$PROJECT_DIR"/Sources/*.swift -o "$BUILD/Nook"
 
 # System "Now Playing" bridge: a small dylib that Apple's perl loads (see Sources/MediaRemote).
+# Without -install_name clang writes the path of the build folder into it.
 clang -dynamiclib -fobjc-arc -O2 -target "$ARCH-apple-macosx14.0" -framework Foundation \
+  -install_name @rpath/libNookMediaRemote.dylib \
   "$PROJECT_DIR/Sources/MediaRemote/NookMediaRemote.m" -o "$BUILD/libNookMediaRemote.dylib"
 # Notarization checks every binary inside the app: the dylib carries the same signature as Nook.
 codesign --force --options runtime "$STAMP" --sign "$IDENTITY" "$BUILD/libNookMediaRemote.dylib" 2>/dev/null || {
