@@ -1,7 +1,7 @@
 # T3 Code in the notch, and a useful Agents tab
 
 Started 2026-12-25. Branch `olehmrvz/t3-agents` (from `main` at v77).
-State: done, installed as 1.78 on the user's Mac; on 2026-12-25 the user approved it and asked for the release.
+State: done; released as v80 (Nook 1.80, commit 26d2231) on 2026-12-25 with the user's approval.
 
 ## Goal
 
@@ -69,7 +69,7 @@ calendar has no button any more; the timer's button moved to the left; the capsu
 - [x] Two rounds of review; findings fixed
 - [x] Docs: `docs/DEVELOPMENT.md`, `CLAUDE.md`, `README.md` and its pictures
 - [x] The user approved it; two commits, the header apart from the rest
-- [ ] Merge to `main` and `develop`, release, check the published files
+- [x] Merged to `main` and `develop`, released, published files checked
 
 ## Verification
 
@@ -84,6 +84,7 @@ calendar has no button any more; the timer's button moved to the left; the capsu
 | Real database | first reading 224–227 ms; later ones: median 3.6 ms, worst 5.0 ms |
 | CPU, live agents, screen locked | panel closed 0.8–1.0 %, of it this reader 0.1 %; Agents tab open 1.3–2.2 %; Home open 2.9–3.3 % |
 | README pictures `search.jpg`, `calculator.jpg` | the old calendar button is gone; no other pixel changed |
+| Published v80 | SHA-256 as in the notes; Gatekeeper "Notarized Developer ID", both files stapled; the image and the zip hold the same app; the image has the committed picture and layout; an installed copy accepts the signature |
 | `python3 Sources/Localization/check.py` | 865 entries, nothing missing in English, German, Ukrainian |
 
 The test programs were scratch ones and are not in the repository.
@@ -94,8 +95,12 @@ The test programs were scratch ones and are not in the repository.
 - Hooks from Codex inside T3 Code, and Codex patches with several files on real data: this Mac has no Codex threads.
 - A turn of several runs, and a request answered in Nook while T3 Code shows its own card: tested by program only.
 - CPU with the screen unlocked and the panel open.
+- The drop that offers 1.80, and the published build in daily use: the user's Mac runs 1.78, the same code but for one
+  comment.
 
 ## Noticed, not changed
 
+- `release.sh` wants a clean tree, and this folder has an untracked `.claude/`: v80 was built in a temporary worktree
+  (`git worktree add --detach <folder> origin/main`).
 - `Sources/Usage.swift` lists every Claude transcript twice a minute: 0.7 % CPU here (2500 files, most of them written by
   subagents). Following file events, or only the folders of live sessions, would remove most of it.
