@@ -715,11 +715,14 @@ struct ExpandedView: View {
         .background {
             // Esc closes the panel whenever it has keyboard focus (opened by the hotkey or a click in a field); the
             // clipboard opened from the search goes back there. This runs before a field's own Esc handling.
-            Button("") { model.escapeKey() }
-                .keyboardShortcut(.cancelAction)
-                .focusable(false)
-                .opacity(0)
-                .allowsHitTesting(false)
+            // The calendar has no button in the header, only its key.
+            Group {
+                Button("") { model.escapeKey() }.keyboardShortcut(.cancelAction)
+                Button("") { model.select(.calendar) }.keyboardShortcut(Tab.calendar.shortcut, modifiers: .command)
+            }
+            .focusable(false)
+            .opacity(0)
+            .allowsHitTesting(false)
         }
     }
 
@@ -729,21 +732,17 @@ struct ExpandedView: View {
     private var contentHeight: CGFloat { NotchModel.expandedSize.height - 6 - 16 - headerHeight - 10 }
 
     private var header: some View {
-        // Two equal halves around the camera: nothing on the right can slide under the notch, whatever tab is open.
+        // Two equal halves around the camera: tabs on the left, the capsule on the right.
         // Settings → Панель switches tabs and buttons off; the groups close up around what is left.
-        let left = Tab.leftSide.filter(\.isShown)
-        let right = Tab.rightSide.filter(\.isShown)
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             HStack(spacing: 2) {
-                tabs(left)
+                tabs
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
             Color.clear.frame(width: model.notch.width + 12)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                tabs(right)
-                if !right.isEmpty { Color.clear.frame(width: 6) }
                 capsule
             }
             .frame(maxWidth: .infinity)
@@ -752,9 +751,9 @@ struct ExpandedView: View {
     }
 
     /// Icon tabs; the open one sits in a white circle that slides from tab to tab.
-    private func tabs(_ list: [Tab]) -> some View {
-        ForEach(list) { tab in
-            TabPill(tab: tab, active: model.tab == tab, badge: tab == .ai && !agents.permissions.isEmpty, space: tabSpace) {
+    private var tabs: some View {
+        ForEach(Tab.shown) { tab in
+            TabPill(tab: tab, active: model.tab.button == tab, badge: tab == .ai && !agents.permissions.isEmpty, space: tabSpace) {
                 model.select(tab)
             }
         }

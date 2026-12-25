@@ -63,6 +63,8 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
 - Never `scaleEffect` (or a `.scale` transition) a view that contains a ScrollView: AppKit shifts the scroll
   view by half the shrink and keeps that offset, so a list longer than its room opens with its first row cut.
   Use opacity, blur or offset instead.
+- Panel header: tabs only left of the camera, one capsule right of it (docs/DEVELOPMENT.md → Header). A button beside
+  the capsule slid under the notch; the user reported it as a bug.
 - The agent (Claude Code auto mode) may not edit `~/.claude/settings.json`, LaunchAgents or the keychain;
   ask the user to run `Nook --install-hooks`, the menu item, or `make-cert.sh` with `!`.
 - Now Playing: MediaRemote answers nothing to Nook itself (macOS 15.4+). The bridge in `Sources/MediaRemote`

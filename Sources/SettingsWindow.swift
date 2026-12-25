@@ -567,15 +567,15 @@ struct PanelPane: View {
     @ObservedObject var state: SettingsState
 
     var body: some View {
-        let shownTabs = Tab.buttons.filter(\.isShown).count
+        let shown = Tab.shown
         SettingsPage(pane: .panel) {
-            SettingsGroup("Вкладки", footer: "⌘1–⌘0 открывают вкладки по порядку. Одна вкладка остаётся всегда.") {
+            SettingsGroup("Вкладки", footer: "⌘1–⌘8 открывают вкладки. Календарь — в плитке на «Главной» или ⌘7. Одна вкладка остаётся всегда.") {
                 ForEach(Tab.buttons) { tab in
-                    SettingsToggle(isOn: state.bind({ tab.isShown }, { state.setShown(tab.rawValue, $0) })) {
+                    SettingsToggle(isOn: state.bind({ Tab.shown.contains(tab) }, { state.setShown(tab.rawValue, $0) })) {
                         Label(tab.title, systemImage: tab.icon)
                     }
                     // One tab stays: the panel needs something to open.
-                    .disabled(tab.isShown && shownTabs == 1)
+                    .disabled(shown == [tab])
                 }
             }
             SettingsGroup("Кнопки в шапке") {

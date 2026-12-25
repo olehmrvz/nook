@@ -1387,7 +1387,7 @@
 "Разрешения macOS, приватность и данные Nook" = "macOS-Berechtigungen, Datenschutz und Nook-Daten";
 "Горячие клавиши" = "Tastenkürzel";
 "Меняются в разделах «Поиск» и «Диктовка»." = "Änderbar unter „Suche“ und „Diktat“.";
-"⌘1–⌘0 открывают вкладки по порядку. Одна вкладка остаётся всегда." = "⌘1–⌘0 öffnen die Tabs der Reihe nach. Ein Tab bleibt immer.";
+"⌘1–⌘8 открывают вкладки. Календарь — в плитке на «Главной» или ⌘7. Одна вкладка остаётся всегда." = "⌘1–⌘8 öffnen die Tabs. Der Kalender öffnet sich über seine Kachel auf „Start“ oder mit ⌘7. Ein Tab bleibt immer.";
 "Кнопки в шапке" = "Schaltflächen oben";
 "Кто отвечает" = "Wer antwortet";
 "Пароли из менеджеров паролей не записываются никогда." = "Passwörter aus Passwortmanagern werden nie gespeichert.";

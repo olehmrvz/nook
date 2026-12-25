@@ -193,8 +193,10 @@ Timer values are checked: more than 0 and at most 24 h.
   keyword at the end fires on the next main-loop turn: backspaces, then the text (`TextInsertion`: typed as key
   events up to 100 characters on one line, else pasted with the clipboard restored). Nook's own events carry
   `eventSourceUserData = TextInsertion.tag` and are ignored by the tap.
-- **Header:** Settings → Панель hides tabs and buttons (`Settings.headerHidden`); the gear always stays. With three
-  tabs or fewer on the left, all of them show their names.
+- **Header:** tabs left of the camera (`Tab.buttons`), one capsule right of it. Nothing else fits on the right: with
+  weather and battery the capsule takes 243 of 256 pt (notch 220 pt), and a tab beside it slid under the camera.
+  Settings → Панель hides tabs and buttons (`Settings.headerHidden`); the gear always stays. The calendar has no button:
+  Home's event tile, the search, ⌘7 and `--show calendar` open it, and Home's button is lit meanwhile (`Tab.button`).
 - **Dictation:** `Sources/Dictation.swift` (key, audio, text) and `Sources/Parakeet.swift` (models, download,
   recognition). A listen-only event tap watches one modifier key while dictation is on (Accessibility); held 0.25 s
   without another key → recording; an active tap swallows Return (finish) and Escape (cancel) only while recording.

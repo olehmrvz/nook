@@ -39,11 +39,13 @@ enum Tab: String, CaseIterable, Identifiable {
         KeyEquivalent(Character(String(((Tab.allCases.firstIndex(of: self) ?? 0) + 1) % 10)))
     }
 
-    /// Tabs drawn left of the camera; the rest go to the right.
-    static let leftSide: [Tab] = [.home, .clipboard, .shelf, .ai, .notes, .mirror]
-    /// Cuely has no button (it opens with `Nook --prompt`); the keyboard lock sits in its place.
-    /// The search has none either: ⌥Space or the magnifier next to the gear.
-    static let rightSide: [Tab] = [.calendar, .timer]
+    /// Tabs with a button, in header order. All stand left of the camera: the right side has room for the capsule
+    /// only, and a tab next to it slid under the notch.
+    /// No button: the calendar (a page of Home, whose event tile opens it), Cuely (`Nook --prompt`) and the search
+    /// (⌥Space or the magnifier next to the gear).
+    static let buttons: [Tab] = [.home, .clipboard, .shelf, .ai, .notes, .mirror, .timer]
+    /// The buttons on screen. Never none: the panel needs something to open.
+    static var shown: [Tab] { let on = buttons.filter(\.isShown); return on.isEmpty ? [.home] : on }
 }
 
 extension Settings {
@@ -56,8 +58,8 @@ extension Settings {
 
 extension Tab {
     var isShown: Bool { !Settings.headerHidden.contains(rawValue) }
-    /// The tabs that have a button, in header order.
-    static var buttons: [Tab] { leftSide + rightSide }
+    /// The button that is lit while the tab is open: Home for the pages its tiles open when they have none.
+    var button: Tab { self == .calendar || (self == .timer && !isShown) ? .home : self }
 }
 
 /// Buttons in the panel header besides the tabs; the gear always stays (the way into Settings).
@@ -656,9 +658,9 @@ final class NotchModel: ObservableObject {
     func expand(tab: Tab? = nil) {
         if let tab {
             self.tab = tab
-        } else if !self.tab.isShown, Tab.buttons.contains(self.tab) {
+        } else if Tab.buttons.contains(self.tab), !Tab.shown.contains(self.tab) {
             // Its button was switched off in Settings: open the first tab that still has one.
-            self.tab = Tab.buttons.first(where: \.isShown) ?? .home
+            self.tab = Tab.shown[0]
         }
         guard !expanded else { return }
         if island != nil { dismissIsland(showNext: false) }
