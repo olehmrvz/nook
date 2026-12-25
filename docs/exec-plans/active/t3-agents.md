@@ -1,7 +1,8 @@
 # T3 Code in the notch, and a useful Agents tab
 
 Started 2026-12-25. Branch `olehmrvz/t3-agents` (from `main` at v77).
-State: done; released as v80 (Nook 1.80, commit 26d2231) on 2026-12-25 with the user's approval.
+State: done; released as v80 (Nook 1.80, commit 26d2231) on 2026-12-25 with the user's approval. v82 (Nook 1.82, commit
+14f5fe8, the same day) is the same program: only the build of the media library changed.
 
 ## Goal
 
@@ -85,6 +86,7 @@ calendar has no button any more; the timer's button moved to the left; the capsu
 | CPU, live agents, screen locked | panel closed 0.8–1.0 %, of it this reader 0.1 %; Agents tab open 1.3–2.2 %; Home open 2.9–3.3 % |
 | README pictures `search.jpg`, `calculator.jpg` | the old calendar button is gone; no other pixel changed |
 | Published v80 | SHA-256 as in the notes; Gatekeeper "Notarized Developer ID", both files stapled; the image and the zip hold the same app; the image has the committed picture and layout; an installed copy accepts the signature |
+| Published v82 | the same checks passed; no file of the app or the image holds a local path; Apple's perl loads the media library and gets the same fields; the program differs from 1.78 in two numbers, the length of a source path |
 | `python3 Sources/Localization/check.py` | 865 entries, nothing missing in English, German, Ukrainian |
 
 The test programs were scratch ones and are not in the repository.
@@ -95,8 +97,7 @@ The test programs were scratch ones and are not in the repository.
 - Hooks from Codex inside T3 Code, and Codex patches with several files on real data: this Mac has no Codex threads.
 - A turn of several runs, and a request answered in Nook while T3 Code shows its own card: tested by program only.
 - CPU with the screen unlocked and the panel open.
-- The drop that offers 1.80, and the published build in daily use: the user's Mac runs 1.78, the same code but for one
-  comment.
+- The drop that offers 1.82, and the published build in daily use: the user's Mac runs 1.78, the same program.
 
 ## Noticed, not changed
 
