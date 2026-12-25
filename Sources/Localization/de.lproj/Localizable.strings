@@ -958,7 +958,7 @@
 /* Views.swift:955 */
 "Убрать с полки" = "Aus der Ablage entfernen";
 /* Views.swift:988 */
-"Запустите Claude Code или Codex — статус и запросы на разрешение появятся здесь" = "Starten Sie Claude Code oder Codex — Status und Berechtigungsanfragen erscheinen hier";
+"Запустите агента в терминале или в T3 Code — здесь видно, что он делает" = "Starten Sie einen Agenten im Terminal oder in T3 Code — hier sehen Sie, was er tut";
 /* Views.swift:989 */
 "Nook ещё не подключён к Claude Code и Codex" = "Nook ist noch nicht mit Claude Code und Codex verbunden";
 /* Views.swift:997 */
@@ -1252,8 +1252,7 @@
 "Показать в ленте все сессии" = "Alle Sitzungen im Feed zeigen";
 "Открыть вкладку herdr" = "herdr-Tab öffnen";
 "Открыть терминал" = "Terminal öffnen";
-"Нажмите — в ленте только эта сессия; дважды — открыть её терминал" = "Klick: nur diese Sitzung im Feed; Doppelklick: ihr Terminal öffnen";
-"работает" = "arbeitet";
+"Нажмите — всё об этой сессии; дважды — открыть её терминал" = "Klick: alles über diese Sitzung; Doppelklick: ihr Terminal öffnen";
 "ждёт тебя" = "wartet auf Sie";
 "готово" = "fertig";
 "ожидает" = "inaktiv";
@@ -1285,7 +1284,6 @@
 "больше 2 мин" = "über 2 min";
 "ждёт" = "wartet";
 "ждёт " = "wartet seit ";
-" готово" = " fertig";
 "ход завершён" = "Durchlauf beendet";
 "новое сообщение" = "neue Nachricht";
 "входящий звонок" = "eingehender Anruf";
@@ -1313,7 +1311,7 @@
 "План не помещается здесь целиком: откроется во вкладке «Агенты»" = "Der Plan passt hier nicht ganz hin: Er öffnet sich im Tab „Agenten“";
 "Войти в " = "Beitreten: ";
 "идёт · до " = "jetzt · bis ";
-"Claude Code и Codex появятся здесь" = "Claude Code und Codex erscheinen hier";
+"Claude Code, Codex и T3 Code появятся здесь" = "Claude Code, Codex und T3 Code erscheinen hier";
 "Подключите во вкладке «Агенты»" = "Im Tab „Agenten“ verbinden";
 "в работе" = "aktiv";
 "сессий открыто" = "Sitzungen offen";
@@ -1349,7 +1347,7 @@
 "Ответы AI прямо в поиске" = "AI-Antworten direkt in der Suche";
 "Что показывает вырез, когда панель закрыта" = "Was die Notch bei geschlossenem Panel zeigt";
 "Голос в текст по правому ⌥, без интернета" = "Sprache zu Text mit ⌥ rechts, offline";
-"Claude Code и Codex: статус, запросы и лимиты" = "Claude Code und Codex: Status, Anfragen und Limits";
+"Claude Code, Codex и T3 Code: статус, запросы и лимиты" = "Claude Code, Codex und T3 Code: Status, Anfragen und Limits";
 "Новые версии Nook" = "Neue Nook-Versionen";
 "Поддержать автора" = "Autor unterstützen";
 "Перетащите файлы\nна вырез" = "Dateien auf die\nNotch ziehen";
@@ -1410,7 +1408,6 @@
 "Буфер, заметки, полка и настройки" = "Zwischenablage, Notizen, Ablage und Einstellungen";
 "Nook в списке уже включён, а здесь «Нет доступа»? macOS помнит старую подпись: удалите Nook из списка кнопкой «−» и включите снова." = "Nook ist in der Liste schon aktiv, aber hier steht „Kein Zugriff“? macOS merkt sich die alte Signatur: Entfernen Sie Nook mit „−“ aus der Liste und aktivieren Sie es erneut.";
 "Изменения" = "Änderungen";
-"Агенты изучают код — правки, тесты и коммиты появятся здесь" = "Die Agenten lesen Code — Änderungen, Tests und Commits erscheinen hier";
 "Здесь появятся правки, тесты и коммиты агентов" = "Hier erscheinen Änderungen, Tests und Commits der Agenten";
 "Эта сессия пока ничего не изменила" = "Diese Sitzung hat noch nichts geändert";
 "тесты прошли · %lld" = "Tests bestanden · %lld";
@@ -1546,3 +1543,47 @@
 "В играх" = "In Spielen";
 /* Settings → General → Screen → Засыпать: option */
 "В любой программе на весь экран" = "In jeder App im Vollbild";
+
+/* Agents tab: what an agent does this second, its subagents, background commands and plan */
+"Сейчас" = "Jetzt";
+"думает" = "denkt nach";
+"ошибка" = "Fehler";
+"остановлен" = "gestoppt";
+"ждёт ответа" = "wartet auf Antwort";
+"ждёт сабагентов" = "wartet auf Subagenten";
+"ждёт: %@" = "wartet auf: %@";
+"инструменты: %@" = "Werkzeuge: %@";
+"ждёт своих агентов" = "wartet auf seine Agenten";
+"ждёт команду в фоне" = "wartet auf einen Hintergrundbefehl";
+"сабагент" = "Subagent";
+"Сабагенты · %lld" = "Subagenten · %lld";
+"Сабагенты · работают %lld из %lld" = "Subagenten · %lld von %lld arbeiten";
+"В фоне" = "Im Hintergrund";
+"в фоне" = "im Hintergrund";
+"команда в фоне" = "Hintergrundbefehl";
+"агент ждёт" = "Agent wartet";
+"План · %lld из %lld" = "Plan · %lld von %lld";
+"план %lld из %lld" = "Plan %lld von %lld";
+"план выполнен" = "Plan erledigt";
+"контекст %lld %%" = "Kontext %lld %%";
+"шаг" = "Schritt";
+"шага" = "Schritte";
+"шагов" = "Schritte";
+"Нажмите — всё об этом треде" = "Klick: alles über diesen Thread";
+
+/* Threads of T3 Code */
+"В T3 Code" = "In T3 Code";
+"Ответить в T3 Code, как обычно" = "Wie gewohnt in T3 Code antworten";
+"Открыть в T3 Code" = "In T3 Code öffnen";
+"Ответить в T3 Code" = "In T3 Code antworten";
+"Агент спрашивает: ответьте в T3 Code" = "Der Agent fragt: Antworten Sie in T3 Code";
+"Нажмите — откроется тред в T3 Code" = "Klicken öffnet den Thread in T3 Code";
+"Нажмите — всё об этом треде; дважды — открыть его в T3 Code" = "Klick: alles über diesen Thread; Doppelklick: in T3 Code öffnen";
+"Открыть этот тред в T3 Code" = "Diesen Thread in T3 Code öffnen";
+"Открыть терминал агента" = "Terminal des Agenten öffnen";
+"ответь на вопрос агента" = "beantworten Sie die Frage des Agenten";
+"Треды, сабагенты и вопросы. Nook только читает базу T3 Code на этом Mac" = "Threads, Subagenten und Fragen. Nook liest nur die Datenbank von T3 Code auf diesem Mac";
+"Подключён" = "Verbunden";
+"T3 Code закрыт" = "T3 Code ist geschlossen";
+"База не читается, работают хуки" = "Datenbank nicht lesbar; die Hooks arbeiten weiter";
+"T3 Code не назвал причину" = "T3 Code nennt keinen Grund";

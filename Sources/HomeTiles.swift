@@ -210,7 +210,7 @@ struct AgentsTile: View {
                         Spacer(minLength: 0)
                         Text(agents.hooksInstalled ? L("Нет активных сессий") : L("Nook не подключён к агентам"))
                             .font(.system(size: 13, weight: .semibold))
-                        Text(agents.hooksInstalled ? L("Claude Code и Codex появятся здесь") : L("Подключите во вкладке «Агенты»"))
+                        Text(agents.hooksInstalled ? L("Claude Code, Codex и T3 Code появятся здесь") : L("Подключите во вкладке «Агенты»"))
                             .font(.system(size: 11)).foregroundStyle(muted).padding(.top, 2)
                         Spacer(minLength: 0)
                     } else {
@@ -242,26 +242,28 @@ struct AgentsTile: View {
     private func row(_ s: AgentHub.Session) -> some View {
         HStack(spacing: 7) {
             Monogram(project: s.project, size: 15, lit: s.status == .working)
-            Text(s.project).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Text(s.title ?? s.project).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 2)
             Group {
                 switch s.status {
-                case .done: Text("готово").foregroundStyle(Tone.done)
+                case .done: Text(s.failure == nil ? L("готово") : L("ошибка")).foregroundStyle(s.failure == nil ? Tone.done : Tone.deny)
                 case .waiting, .attention: Text("ждёт").foregroundStyle(Tone.attention)
-                default: Text(s.shortTime).foregroundStyle(faint)
+                default: Text(s.roughTime).foregroundStyle(faint)
                 }
             }
-            .font(.system(size: 11, weight: .medium)).lineLimit(1)
+            .font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
         }
     }
 }
 
 extension AgentHub.Session {
     /// "2 мин": how long the turn has gone on, or since the last event.
-    var shortTime: String {
-        if status == .working, let start = turnStarted { return Format.span(Date().timeIntervalSince(start)) }
-        return Format.span(Date().timeIntervalSince(updated))
-    }
+    var shortTime: String { Format.span(lasts) }
+
+    /// "4 ч" instead of "4 ч 35 мин": a narrow row keeps its room for the name.
+    var roughTime: String { lasts < 3600 ? shortTime : L("\(Int(lasts) / 3600) ч") }
+
+    private var lasts: TimeInterval { Date().timeIntervalSince(status == .working ? turnStarted ?? updated : updated) }
 }
 
 /// The place, the temperature in large numbers, and the day's range.

@@ -379,7 +379,7 @@ struct CollapsedView: View {
                 if model.nowPlaying.isPlaying {
                     Artwork(image: model.nowPlaying.artwork, size: 22, radius: 6)
                 } else {
-                    AgentCursor(projects: model.agents.workingProjects)
+                    AgentCursor(projects: model.agents.workingProjects, blinking: model.agents.indicator == .working)
                 }
             case .music: Artwork(image: model.nowPlaying.artwork, size: 22, radius: 6)
             case .prompter, nil: EmptyView()
@@ -429,7 +429,7 @@ struct CollapsedView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, 12)
             case .keyLock: LockCountdown(lock: model.keyboardLock).font(.rounded(12)).foregroundStyle(Palette.orange)
-            case .permission: Circle().fill(Palette.orange.opacity(0.9)).frame(width: 6, height: 6)
+            case .permission: Circle().fill(Tone.attention).frame(width: 6, height: 6)
             case .timer:
                 // Paused, or the screens asleep: nothing changes, so no redraw twice a second.
                 if model.timer.isPaused || model.resting {
@@ -447,7 +447,13 @@ struct CollapsedView: View {
                     }
                 }
             case .download: DownloadRing(fraction: model.downloads.active?.fraction)
-            case .agents: Spinner()
+            case .agents:
+                // A question in T3 Code can wait for hours: the same dot as a request, without its place in the queue.
+                if model.agents.indicator == .waiting {
+                    Circle().fill(Tone.attention).frame(width: 6, height: 6)
+                } else {
+                    Spinner()
+                }
             case .music: Bars(color: model.nowPlaying.glowColors[0])
             case .prompter, nil: EmptyView()
             }
@@ -753,7 +759,7 @@ struct ExpandedView: View {
     /// Icon tabs; the open one sits in a white circle that slides from tab to tab.
     private var tabs: some View {
         ForEach(Tab.shown) { tab in
-            TabPill(tab: tab, active: model.tab.button == tab, badge: tab == .ai && !agents.permissions.isEmpty, space: tabSpace) {
+            TabPill(tab: tab, active: model.tab.button == tab, badge: tab == .ai && agents.indicator == .waiting, space: tabSpace) {
                 model.select(tab)
             }
         }

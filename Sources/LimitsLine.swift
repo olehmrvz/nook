@@ -55,8 +55,8 @@ extension Limits {
 }
 
 extension AgentHub.Provider {
-    /// Claude and Codex look alike; the glyph alone tells them apart.
-    var glyph: String { self == .claude ? "✳︎" : "◎" }
+    /// The letters look alike; the glyph alone tells the agents apart.
+    var glyph: String { ["claude": "✳︎", "codex": "◎", "antigravity": "✦"][rawValue] ?? "◇" }
 }
 
 /// One window: label, a short bar, what is left; "↑" when it is being spent faster than time passes.

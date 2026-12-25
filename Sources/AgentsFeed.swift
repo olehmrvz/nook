@@ -3,16 +3,15 @@ import SwiftUI
 
 // MARK: Agents (Figma «Агенты · Лента × плитки»)
 
-/// Sessions as tiles on the left (a click shows only that session), on the right what the agents did: the
-/// pending request, the answers of finished turns (AgentReply.swift), then files, tests and commits. The limits sit in
-/// the caption above it.
+/// Sessions as tiles on the left: what each is about and what its agent does this second. On the right what a tile has no
+/// room for: the pending request, the agents' words, subagents, background commands and plans (AgentThreads.swift), the
+/// answers of finished turns (AgentReply.swift), then files, tests and commits. A click on a tile tells everything about
+/// that session alone. The limits sit in the caption above it.
 struct AgentsTab: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var agents: AgentHub
     @ObservedObject var limits: Limits
     @ObservedObject var usage: Usage
-    /// The session the feed is narrowed to; nil shows all.
-    @State private var only: String?
 
     /// By state, then newest session first, which does not change: sorting by the last event made two working agents swap
     /// places on every tool call, and the tiles kept sliding over each other.
@@ -22,13 +21,27 @@ struct AgentsTab: View {
             .map(\.element)
     }
 
+    /// The session the feed is narrowed to; nil shows all. A drop may name a session that is gone by now.
+    private var only: String? { agents.sessions.first { $0.id == model.agentFocus }?.id }
+
+    /// The session the feed tells everything about: the chosen one, or the only one there is.
+    private var picked: AgentHub.Session? {
+        if let only { return agents.sessions.first { $0.id == only } }
+        return agents.sessions.count == 1 ? agents.sessions[0] : nil
+    }
+
+    private func pick(_ id: String?) {
+        if model.replyTo != id { model.replyTo = nil }   // the answer was for the session shown before
+        withAnimation(Motion.quick) { model.agentFocus = id }
+    }
+
     var body: some View {
         Group {
             if agents.permissions.isEmpty && agents.sessions.isEmpty {
                 empty
             } else {
                 HStack(alignment: .top, spacing: Spacing.gap) {
-                    sessionColumn.frame(width: 200).entrance(0)
+                    sessionColumn.frame(width: 236).entrance(0)
                     // A caption row like the sessions' one: both columns' tiles start on one line.
                     VStack(alignment: .leading, spacing: Spacing.gap) {
                         feedHeader
@@ -38,7 +51,6 @@ struct AgentsTab: View {
                 }
             }
         }
-        .onChange(of: agents.sessions.map(\.id)) { _, ids in if let only, !ids.contains(only) { self.only = nil } }
     }
 
     // MARK: Sessions
@@ -48,7 +60,7 @@ struct AgentsTab: View {
             HStack {
                 Caps(text: L("Сессии"))
                 Spacer()
-                Button { withAnimation(Motion.quick) { only = nil } } label: {
+                Button { pick(nil) } label: {
                     Text(L("все · \(sessions.count)")).font(.system(size: 11, weight: .bold))
                         .foregroundStyle(only == nil ? Color.black : .white)
                         .padding(.horizontal, 9).frame(height: 20)
@@ -64,11 +76,9 @@ struct AgentsTab: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: Spacing.gap) {
                         ForEach(sessions) { s in
-                            SessionTile(session: s, selected: only == s.id) {
-                                withAnimation(Motion.quick) { only = only == s.id ? nil : s.id }
-                            }
-                            .frame(height: height)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            SessionTile(session: s, selected: only == s.id) { pick(only == s.id ? nil : s.id) }
+                                .frame(height: height)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                 }
@@ -80,11 +90,17 @@ struct AgentsTab: View {
 
     // MARK: Feed
 
+    private var caption: String {
+        if model.showLimits { return L("Лимиты · осталось") }
+        if let picked { return picked.origin }
+        return sessions.contains(where: \.isLive) ? L("Сейчас") : L("Изменения")
+    }
+
     /// The limits live in the caption, so the tile keeps its whole height for what the agents did; the line opens
     /// the details.
     private var feedHeader: some View {
         HStack(spacing: 12) {
-            Caps(text: model.showLimits ? L("Лимиты · осталось") : L("Изменения"))
+            Caps(text: caption).lineLimit(1)
             Spacer(minLength: 8)
             LimitsLine(limits: limits, usage: usage, showsCost: false, isOpen: model.showLimits) {
                 withAnimation(Motion.smooth) { model.showLimits.toggle() }
@@ -98,7 +114,6 @@ struct AgentsTab: View {
         let request = agents.permissions.first { only == nil || $0.sessionKey == only }
         let waitingMore = agents.permissions.filter { only == nil || $0.sessionKey == only }.count - 1
         let changes = agents.changes.filter { only == nil || $0.session == only }
-        let done = sessions.filter { $0.status == .done && (only == nil || $0.id == only) }
         // A question or a plan needs the whole tile: the tile itself becomes the card.
         let fillsTile = !model.showLimits && ["AskUserQuestion", "ExitPlanMode"].contains(request?.tool ?? "")
         return VStack(alignment: .leading, spacing: 8) {
@@ -108,8 +123,7 @@ struct AgentsTab: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else {
-                feedContent(request: request, more: max(0, waitingMore), changes: changes, done: done)
-                    .transition(.opacity)
+                feedContent(request: request, more: max(0, waitingMore), changes: changes).transition(.opacity)
             }
         }
         .padding(Spacing.pad)
@@ -121,8 +135,12 @@ struct AgentsTab: View {
     }
 
     @ViewBuilder
-    private func feedContent(request: AgentHub.Permission?, more: Int, changes: [AgentHub.Change],
-                             done: [AgentHub.Session]) -> some View {
+    private func feedContent(request: AgentHub.Permission?, more: Int, changes: [AgentHub.Change]) -> some View {
+        let picked = picked
+        // In the order of the tiles.
+        let live = picked == nil ? sessions.filter(\.isLive) : []
+        let done = picked == nil ? sessions.filter { $0.status == .done } : []
+        let replying = picked.map { model.replyTo == $0.id && agents.canReply($0) } ?? false
         VStack(alignment: .leading, spacing: 8) {
             // The oldest request stays pinned; no scrolling to reach its buttons.
             if let request {
@@ -132,35 +150,41 @@ struct AgentsTab: View {
                                             removal: .scale(scale: 0.97).combined(with: .opacity)))
             }
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 6) {
-                    // What the agents answered comes first: that is what a finished turn is read for.
-                    ForEach(done) { s in
-                        let canReply = agents.canReply(s)
-                        VStack(spacing: 6) {
-                            ReplyCard(session: s, folded: done.count > 1 ? 50 : 66,
-                                      onReply: canReply ? { model.startReply(to: s.id) } : nil)
-                            if canReply && model.replyTo == s.id {
-                                ReplyField(model: model, agents: agents, session: s)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                        }
+                VStack(alignment: .leading, spacing: Spacing.gap) {
+                    if let picked {
+                        ThreadHead(session: picked)
+                        if picked.status == .done { reply(picked, folded: 66, named: false) }
+                        ThreadWork(session: picked)
                     }
+                    ForEach(live) { s in ThreadBlock(session: s) { pick(s.id) } }
+                    ForEach(done) { s in reply(s, folded: done.count > 1 ? 50 : 66, named: true) }
                     if !changes.isEmpty {
-                        VStack(spacing: 0) { ForEach(changes) { ChangeRow(change: $0) } }
-                    }
-                    if changes.isEmpty && done.isEmpty && request == nil {
-                        // Reading and searching are not shown: say why the feed is quiet.
-                        let working = sessions.contains { $0.status == .working && (only == nil || $0.id == only) }
-                        Text(working ? L("Агенты изучают код — правки, тесты и коммиты появятся здесь")
-                                     : (only == nil ? L("Здесь появятся правки, тесты и коммиты агентов") : L("Эта сессия пока ничего не изменила")))
+                        VStack(alignment: .leading, spacing: 4) {
+                            if picked != nil || !live.isEmpty { Caps(text: L("Изменения")).padding(.horizontal, 4) }
+                            VStack(spacing: 0) { ForEach(changes.prefix(40)) { ChangeRow(change: $0, named: picked == nil) } }
+                        }
+                    } else if request == nil, live.isEmpty, done.isEmpty, picked == nil || picked?.status == .idle {
+                        Text(picked == nil ? L("Здесь появятся правки, тесты и коммиты агентов") : L("Эта сессия пока ничего не изменила"))
                             .font(.system(size: 12)).foregroundStyle(faint).padding(.top, 6).padding(.horizontal, 4)
                     }
                 }
-                .animation(Motion.smooth, value: model.replyTo)
+                .padding(.bottom, replying ? 0 : Spacing.pad)
             }
+            .id(only ?? "all")   // another session starts at its top
             .defaultScrollAnchor(.top)
             .frame(maxHeight: .infinity)
+            // Rows go on to the tile's edge; cut above its inset they looked like a mistake.
+            .padding(.bottom, replying ? 0 : -Spacing.pad)
+            // Under the feed, not in it: always in sight while you type.
+            if let picked, replying {
+                ReplyField(model: model, agents: agents, session: picked).transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         }
+        .animation(Motion.smooth, value: model.replyTo)
+    }
+
+    private func reply(_ s: AgentHub.Session, folded: CGFloat, named: Bool) -> some View {
+        ReplyCard(session: s, folded: folded, named: named, onReply: agents.canReply(s) ? { model.startReply(to: s.id) } : nil)
     }
 
     private var empty: some View {
@@ -186,7 +210,7 @@ struct AgentsTab: View {
             TileIcon(symbol: "sparkles", size: 40)
             Text("Нет активных сессий").font(.system(size: 15, weight: .semibold))
             Text(agents.hooksInstalled
-                 ? L("Запустите Claude Code или Codex — статус и запросы на разрешение появятся здесь")
+                 ? L("Запустите агента в терминале или в T3 Code — здесь видно, что он делает")
                  : L("Nook ещё не подключён к Claude Code и Codex"))
                 .font(.system(size: 12)).foregroundStyle(muted).multilineTextAlignment(.center)
             if !agents.hooksInstalled {
@@ -208,7 +232,8 @@ struct AgentsTab: View {
     }
 }
 
-/// One session: its letter, project and state. A click narrows the feed; a double click opens its terminal.
+/// One session: what it is about, what its agent does this second, where it runs and how many work for it. A click tells
+/// everything about it; a double click opens its terminal or its thread in T3 Code.
 struct SessionTile: View {
     let session: AgentHub.Session
     let selected: Bool
@@ -217,63 +242,45 @@ struct SessionTile: View {
 
     var body: some View {
         let kind: TileBackground.Kind = selected ? .selected : (session.needsYou ? .attention : .plain)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 9) {
-                Monogram(project: session.project, size: 20, lit: session.status == .working || session.needsYou)
-                Text(session.project).font(.system(size: 13.5, weight: .bold)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(session.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
                 Spacer(minLength: 2)
-                SessionIndicator(status: session.status).frame(width: 16, height: 14)
+                SessionIndicator(status: session.status, failed: session.failure != nil).frame(width: 16, height: 14)
             }
-            HStack(spacing: 4) {
-                Text(word).font(.system(size: 11.5, weight: .bold)).foregroundStyle(session.stateColorNew)
-                if !detail.isEmpty { Text("· " + detail).font(.system(size: 11.5)).foregroundStyle(muted) }
+            TimelineView(.second) { _ in
+                let now = session.now, helpers = session.liveHelpers.count
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        if session.status == .working { Image(systemName: now.icon).font(.system(size: 10, weight: .semibold)).frame(width: 14) }
+                        Text(now.text)
+                    }
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(now.color).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Monogram(project: session.project, size: 14, lit: session.isLive)
+                        Text(session.origin).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if helpers > 0 {
+                            HStack(spacing: 3) { Image(systemName: "person.2.fill").font(.system(size: 8.5)); Text("\(helpers)") }.fixedSize()
+                        }
+                        Text(session.isLive ? session.shortTime : session.shortTime + L(" назад")).monospacedDigit().fixedSize()
+                    }
+                    .font(.system(size: 10.5)).foregroundStyle(faint)
+                }
             }
-            .lineLimit(1)
         }
-        .padding(.horizontal, Spacing.pad).padding(.vertical, 12)
+        .padding(.horizontal, Spacing.pad).padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .tile(kind)
         .brightness(hover ? 0.04 : 0)
         .contentShape(RoundedRectangle(cornerRadius: Spacing.radius, style: .continuous))
-        .onTapGesture(count: 2) { AgentHub.focus(pid: session.pid, terminal: session.terminal) }
+        .onTapGesture(count: 2) { session.open() }
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
         .animation(Motion.quick, value: hover)
-        .contextMenu {
-            Button(session.terminal?["HERDR_TAB_ID"] != nil ? L("Открыть вкладку herdr") : L("Открыть терминал")) {
-                AgentHub.focus(pid: session.pid, terminal: session.terminal)
-            }
-        }
-        .help(L("Нажмите — в ленте только эта сессия; дважды — открыть её терминал"))
-    }
-
-    private var word: String {
-        switch session.status {
-        case .working: return L("работает")
-        case .waiting, .attention: return L("ждёт тебя")
-        case .done: return L("готово")
-        case .idle: return L("ожидает")
-        }
-    }
-
-    private var detail: String {
-        switch session.status {
-        case .working, .waiting, .attention: return session.shortTime
-        case .done: return session.edited.isEmpty ? "" : Format.count(session.edited.count, "файл", "файла", "файлов")
-        case .idle: return Format.span(Date().timeIntervalSince(session.updated)) + L(" назад")
-        }
-    }
-}
-
-extension AgentHub.Session {
-    /// The state's colour in the redesign: yellow waits for you, green is done.
-    var stateColorNew: Color {
-        switch status {
-        case .working: return .white
-        case .waiting, .attention: return Tone.attention
-        case .done: return Tone.done
-        case .idle: return faint
-        }
+        .contextMenu { Button(session.openTitle) { session.open() } }
+        .help(session.inT3Code ? L("Нажмите — всё об этом треде; дважды — открыть его в T3 Code")
+                               : L("Нажмите — всё об этой сессии; дважды — открыть её терминал"))
     }
 }
 
@@ -281,12 +288,16 @@ extension AgentHub.Session {
 /// that failed.
 struct ChangeRow: View {
     let change: AgentHub.Change
+    /// Which project: said already when the feed tells about one session.
+    var named = true
 
     var body: some View {
         HStack(spacing: 9) {
-            Monogram(project: change.project, size: 18, lit: false)
-            Text(change.project).font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(width: 80, alignment: .leading)
-            icon.frame(width: 14, height: 14)
+            if named {
+                Monogram(project: change.project, size: 18, lit: false)
+                Text(change.project).font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(width: 80, alignment: .leading)
+            }
+            icon.frame(width: named ? 14 : 18, height: 14)
             text.font(.system(size: 12)).foregroundStyle(Tone.ink).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             accessory.font(.system(size: 11, design: .monospaced)).lineLimit(1).fixedSize()

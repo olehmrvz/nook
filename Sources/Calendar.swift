@@ -16,6 +16,11 @@ enum Settings {
         get { d.object(forKey: "finishedSessionTTL") as? Double ?? 600 }
         set { d.set(newValue, forKey: "finishedSessionTTL") }
     }
+    /// Show what agents do in T3 Code (T3Code.swift).
+    static var t3Code: Bool {
+        get { d.object(forKey: "t3Code") as? Bool ?? true }
+        set { d.set(newValue, forKey: "t3Code") }
+    }
     static var notificationIslands: Bool {
         get { d.object(forKey: "notificationIslands") as? Bool ?? true }
         set { d.set(newValue, forKey: "notificationIslands") }

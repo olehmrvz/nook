@@ -282,7 +282,7 @@ extension AgentHub.Session {
         }
     }
 
-    var glyph: String { provider == .claude ? "✳︎" : "◎" }
+    var glyph: String { provider.glyph }
     var needsYou: Bool { status == .waiting || status == .attention }
 
     /// First word of the second line, in colour: the state at a glance.
@@ -346,12 +346,14 @@ extension AgentHub.Session {
 /// Status mark used in session lists.
 struct SessionIndicator: View {
     let status: AgentHub.Status
+    /// The turn broke off.
+    var failed = false
     var body: some View {
         switch status {
         case .working: Spinner(color: .white.opacity(0.85))
         // Still, not animated: movement means "working"; amber means "your turn".
         case .waiting, .attention: Circle().fill(Tone.attention).frame(width: 7, height: 7)
-        case .done: Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.green)
+        case .done: Image(systemName: failed ? "xmark" : "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(failed ? Tone.deny : Tone.done)
         case .idle: Circle().fill(faint).frame(width: 6, height: 6)
         }
     }
@@ -397,7 +399,7 @@ struct ReplyField: View {
             Button(sending ? L("Отправляю…") : L("Отправить"), action: send)
                 .buttonStyle(.pill(.primary, small: true))
                 .disabled(blank || sending)
-            Button { model.replyTo = nil } label: {
+            Button { model.endReply() } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(muted).frame(width: 18, height: 18)
             }
             .buttonStyle(.icon)
@@ -493,7 +495,7 @@ struct PermissionCard: View {
                 }
                 Button("Отклонить") { agents.answer(request.id, with: .deny) }.buttonStyle(.pill(.deny, small: true))
                 Spacer()
-                TerminalButton { agents.answer(request.id, with: nil) }
+                TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
             }
             .disabled(!armed)
             .opacity(armed ? 1 : 0.55)

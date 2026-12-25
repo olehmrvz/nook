@@ -1,17 +1,16 @@
 import AppKit
 
-/// Claude Code and Codex sessions, fed by command hooks through a local unix socket.
-/// Permission requests can be answered from the notch; unanswered ones fall back to the terminal.
+/// Claude Code and Codex sessions, fed by command hooks through a local unix socket, and the threads of T3 Code
+/// (T3Code.swift). Permission requests can be answered from the notch; unanswered ones fall back to the terminal.
 final class AgentHub: ObservableObject {
-    enum Provider: String, Codable { case claude, codex
-        var title: String { self == .claude ? "Claude" : "Codex" }
-    }
     enum Status: String, Codable { case idle, working, waiting, attention, done }
     enum Indicator { case working, waiting }
 
-    struct Session: Identifiable, Codable {
-        let id: String
-        let provider: Provider
+    /// One conversation with an agent: a session known from its hooks, or a thread of T3 Code whatever agent works in it.
+    struct Session: Identifiable, Codable, Equatable {
+        /// "claude:<session id>", or "t3:<thread id>" for a thread of T3 Code.
+        var id: String
+        var provider: Provider
         var cwd: String
         var status: Status
         var tool: String?
@@ -28,7 +27,7 @@ final class AgentHub: ObservableObject {
         var reply: String?
         /// How long the last finished turn ran.
         var took: TimeInterval?
-        /// Text of the last Notification hook ("Claude is waiting for your input").
+        /// Text of the last Notification hook ("Claude is waiting for your input"), or a thread's question.
         var note: String?
         var toolCount = 0
         /// File names edited in this turn, in order.
@@ -42,13 +41,96 @@ final class AgentHub: ObservableObject {
         var branch: String?
         /// Where the agent runs: terminal app, herdr workspace / tab, tmux pane (from its environment).
         var terminal: [String: String]?
-        var project: String { cwd.isEmpty ? provider.title : (cwd as NSString).lastPathComponent }
+
+        // Not saved: the next hook or T3 Code brings it again.
+        /// T3 Code's title of the thread and the name of its project.
+        var title: String?, projectName: String?
+        var model: String?, effort: String?
+        /// How full the agent's context is, 0…1.
+        var context: Double?
+        /// The tool call under way, else the last one of the turn.
+        var step: Step?
+        /// The same by the hooks alone: `step` may be a call that only T3 Code's database knows.
+        var hookStep: Step?
+        var helpers: [Helper] = []
+        var background: [Background] = []
+        var plan: Plan?
+        /// What it said last, also in the middle of a turn.
+        var said: String?
+        /// The answers a thread's question offers.
+        var choices: [String] = []
+        /// Why the turn broke off.
+        var failure: String?
+        /// The turn is over, but agents it started still work.
+        var holding = false
+        /// Its last hook event; nil: known from T3 Code only.
+        var heard: Date?
+        /// Which turn of a thread the facts belong to (its start by T3 Code).
+        var turn: Date?
+
+        enum CodingKeys: String, CodingKey {
+            case id, provider, cwd, status, tool, updated, pid, turnStarted, prompt, action, lastMessage, reply, took, note
+            case toolCount, edited, pendingChecks, testsPassed, committed, pushed, branch, terminal
+        }
+
+        static func key(thread: String) -> String { "t3:" + thread }
+        /// The thread's id in T3 Code; nil for a session in a terminal.
+        var thread: String? { id.hasPrefix("t3:") ? String(id.dropFirst(3)) : nil }
+        var project: String { projectName ?? (cwd.isEmpty ? provider.title : (cwd as NSString).lastPathComponent) }
+        var isLive: Bool { status == .working || status == .waiting || status == .attention }
+
+        /// A new request of the person: everything of the turn before goes.
+        mutating func begin(_ prompt: String?, at now: Date) {
+            (status, holding, turnStarted, self.prompt) = (.working, false, now, prompt)
+            (tool, action, step, hookStep, plan) = (nil, nil, nil, nil, nil)
+            (said, lastMessage, reply, took, note, failure) = (nil, nil, nil, nil, nil, nil)
+            helpers.removeAll { !$0.isLive }
+            forgetFacts()
+        }
+
+        /// A hook told that a call ended; `id` nil: whichever ran.
+        mutating func endStep(_ id: String?, at now: Date) {
+            if let open = step, open.ended == nil, id == nil || open.id == id { step?.ended = now }
+            if let open = hookStep, open.ended == nil, id == nil || open.id == id { hookStep?.ended = now }
+        }
+
+        /// The agents it waits for tell of every call. Silent for this long they are gone, and nobody said so.
+        mutating func stopWaiting(at now: Date) {
+            for i in helpers.indices where helpers[i].isLive { helpers[i].end(.stopped, at: updated) }
+            took = turnStarted.map { updated.timeIntervalSince($0) }
+            (status, holding, turnStarted, updated) = (.done, false, nil, now)   // its answer stays as long as any other
+        }
+
+        mutating func forgetFacts() {
+            (toolCount, edited, pendingChecks, testsPassed, committed, pushed) = (0, [], [:], nil, false, false)
+        }
+
+        mutating func answered(_ words: String) {
+            let markdown = words.trimmingCharacters(in: .whitespacesAndNewlines), line = AgentHub.plain(markdown)
+            lastMessage = line.isEmpty ? nil : String(line.prefix(220))
+            reply = markdown.isEmpty ? nil : String(markdown.prefix(12_000))
+        }
+
+        /// What a finished call did, for `facts`.
+        mutating func add(_ outcome: Outcome) {
+            switch outcome {
+            case .file(let path, _, _, _, _): edit((path as NSString).lastPathComponent)
+            case .tests(_, _, let ok, _): testsPassed = ok
+            case .commit: committed = true
+            case .push: pushed = true
+            case .failed: break
+            }
+        }
+
+        mutating func edit(_ name: String) { if !edited.contains(name) { edited.append(name) } }
     }
 
     struct Permission: Identifiable {
         let id = UUID()
-        let sessionKey: String
+        var sessionKey: String
         let provider: Provider
+        /// The subagent or the delegated task that asks; nil: the main agent.
+        var agent: String?
         let tool: String
         let summary: String
         let project: String
@@ -62,7 +144,7 @@ final class AgentHub: ObservableObject {
     @Published private(set) var sessions: [Session] = [] { didSet { scheduleSave() } }
     @Published private(set) var permissions: [Permission] = []
 
-    /// What the agents changed, for the Agents feed (AgentChanges.swift). Newest first, at most 40. Memory only.
+    /// What the agents changed, for the Agents feed (AgentChanges.swift). Newest first, at most 40 per session. Memory only.
     @Published private(set) var changes: [Change] = []
     /// Tool inputs by `tool_use_id` until the call finishes, for agents whose PostToolUse has no `tool_input`.
     private var pendingInputs: [String: (tool: String, input: [String: Any])] = [:]
@@ -84,15 +166,33 @@ final class AgentHub: ObservableObject {
     private var saveWork: DispatchWorkItem?
     private let io = DispatchQueue(label: "nook.agents")
     private var branchChecked = Set<String>()
+    private var saved: [Session] = []
+
+    /// The last reading of T3 Code, when it began, and whether T3 Code runs.
+    private var t3 = T3Code.Snapshot(), t3Read = Date.distantPast, t3Live = false
+    /// Threads of T3 Code whose agents report through hooks, by their last event.
+    private(set) var heardThreads: [String: Date] = [:]
+    /// Subagents by their id in the hooks: what kind they are and their last call, with the words the agent gave it.
+    private var kinds: [String: String] = [:], helperSteps: [String: Step] = [:]
+    /// When a session's last card was shown: its question needs no second drop.
+    private var asked: [String: Date] = [:]
+    /// A thread nobody knew sent its first event.
+    var onThread: (() -> Void)?
+    /// The question of a thread has its answer: the drop about it is out of date.
+    var onAnswered: ((String) -> Void)?
+    /// Threads with a drop about their question.
+    private var questions: Set<String> = []
 
     var indicator: Indicator? {
-        if !permissions.isEmpty { return .waiting }
+        if !permissions.isEmpty || sessions.contains(where: { $0.thread != nil && $0.status == .attention }) { return .waiting }
         if sessions.contains(where: { $0.status == .working }) { return .working }
         return nil
     }
 
-    /// The collapsed notch's letters: projects at work, at most two, the one that acted last at the end.
+    /// The collapsed notch's letters: projects at work, at most two, the one that acted last at the end. A thread that
+    /// waits for you in T3 Code stands alone.
     var workingProjects: [String] {
+        if let asks = sessions.first(where: { $0.thread != nil && $0.status == .attention }) { return [asks.project] }
         var seen = Set<String>()
         let latest = sessions.filter { $0.status == .working }.sorted { $0.updated > $1.updated }
             .filter { seen.insert($0.project).inserted }.prefix(2)
@@ -140,8 +240,11 @@ final class AgentHub: ObservableObject {
     }
 
     private func scheduleSave() {
+        // T3 Code keeps its threads itself, and they change every second.
+        let snapshot = sessions.filter { $0.thread == nil }
+        guard snapshot != saved else { return }
+        saved = snapshot
         saveWork?.cancel()
-        let snapshot = sessions
         let work = DispatchWorkItem { [weak self] in
             self?.io.async {
                 guard let data = try? JSONEncoder().encode(snapshot) else { return }
@@ -293,161 +396,314 @@ final class AgentHub: ObservableObject {
             }
             return
         }
-        let provider = Provider(rawValue: message["provider"] as? String ?? "") ?? .claude
+        let provider: Provider = message["provider"] as? String == "codex" ? .codex : .claude
         let pid = Self.agentProcess(from: (message["pid"] as? NSNumber)?.int32Value ?? 0)
         let raw = message["raw"] as? [String: Any] ?? [:]
         if event != "PermissionRequest" { close(fd) }
-        DispatchQueue.main.async { self.receive(event: event, provider: provider, pid: pid, raw: raw, fd: fd) }
+        let thread = Self.thread(of: pid), call = Self.call(of: raw)
+        DispatchQueue.main.async {
+            self.receive(event: event, provider: provider, pid: pid, raw: raw, thread: thread, call: call, fd: fd)
+        }
+    }
+
+    /// The thread of T3 Code an agent process works for. A process below it (`claude -p` from a tool call) inherits the
+    /// variable but is a session of its own, so T3 Code's server has to be the parent.
+    private static func thread(of pid: Int32) -> String? {
+        guard pid > 1, let thread = environment(of: pid)["T3CODE_THREAD_ID"], !thread.isEmpty else { return nil }
+        let server = T3Code.serverID()
+        return server > 0 && process(pid)?.kp_eproc.e_ppid == server ? thread : nil
+    }
+
+    static func process(_ pid: Int32) -> kinfo_proc? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        return sysctl(&mib, 4, &info, &size, nil, 0) == 0 && size > 0 ? info : nil
+    }
+
+    /// The tool call that started the subagent an event comes from: Claude Code writes it next to the subagent's transcript.
+    private static func call(of raw: [String: Any]) -> String? {
+        guard let agent = raw["agent_id"] as? String, !agent.isEmpty, !agent.contains("/"),
+              let path = raw["transcript_path"] as? String, path.hasSuffix(".jsonl"),
+              let text = smallFile(URL(fileURLWithPath: "\(path.dropLast(6))/subagents/agent-\(agent).meta.json")),
+              let meta = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
+        return meta["toolUseId"] as? String
     }
 
     // MARK: Events
 
-    private func receive(event: String, provider: Provider, pid: Int32, raw: [String: Any], fd: Int32) {
-        let sid = raw["session_id"] as? String ?? "pid-\(pid)"
-        let key = "\(provider.rawValue):\(sid)"
-        let cwd = raw["cwd"] as? String ?? ""
-        var index = sessions.firstIndex { $0.id == key }
-        if index == nil && event != "SessionEnd" {
-            sessions.insert(Session(id: key, provider: provider, cwd: cwd, status: .idle, tool: nil,
-                                    updated: Date(), pid: pid, turnStarted: nil), at: 0)
-            index = 0
+    private func receive(event: String, provider: Provider, pid: Int32, raw: [String: Any], thread: String?, call: String?, fd: Int32) {
+        let now = Date()
+        var key = "\(provider.rawValue):\(raw["session_id"] as? String ?? "pid-\(pid)")"
+        // Who acts: a subagent, the agent of a delegated task, or (nil) the main agent.
+        var agent = (raw["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if Settings.t3Code, let thread = t3.natives[key] ?? thread {
+            // The end of a process says nothing about the thread: the turn that goes on may have another agent, without hooks.
+            if event != "SessionEnd" { heardThreads[thread] = now }
+            let root = t3.parents[thread]
+            if root != nil { agent = agent ?? thread }
+            key = Session.key(thread: root ?? thread)
         }
-        if let i = index {
-            sessions[i].updated = Date()
-            if !cwd.isEmpty && (sessions[i].cwd != cwd || !branchChecked.contains(cwd)) {
-                sessions[i].cwd = cwd
+        if event == "SessionEnd" { return end(key, agent: agent, pid: pid) }
+
+        let known = sessions.first { $0.id == key }
+        let cwd = raw["cwd"] as? String ?? ""
+        var s = known ?? Session(id: key, provider: provider, cwd: cwd, status: .idle, updated: now, pid: 0)
+        let silent = now.timeIntervalSince(s.heard ?? .distantPast)
+        s.updated = now
+        if agent == nil {
+            (s.heard, s.provider) = (now, provider)
+            if !cwd.isEmpty && (s.cwd != cwd || !branchChecked.contains(cwd)) {
+                s.cwd = cwd
                 lookUpBranch(for: key, cwd: cwd)
             }
-            if pid > 1 && (sessions[i].pid != pid || sessions[i].terminal == nil) {
-                sessions[i].pid = pid
+            if pid > 1 && (s.pid != pid || s.terminal == nil) {
+                s.pid = pid
                 lookUpTerminal(for: key, pid: pid)
             }
+            if let model = raw["model"] as? String, !model.isEmpty { s.model = Self.modelName(model) }
+            if let effort = (raw["effort"] as? [String: Any])?["level"] as? String { s.effort = effort }
+        }
+        defer { if known == nil && s.thread != nil { onThread?() } }
+
+        if event == "PermissionRequest" {
+            // T3 Code takes the plan and ends the turn by itself: there is nothing to answer.
+            if s.thread != nil && raw["tool_name"] as? String == "ExitPlanMode" { close(fd); return store(s) }
+            s.status = .waiting
+            store(s)
+            return ask(raw, for: s, agent: agent, provider: provider, fd: fd)
+        }
+        if let agent {
+            helperEvent(event, of: agent, call: call, in: &s, raw: raw, provider: provider, now: now)
+            return store(s)
         }
 
+        let id = raw["tool_use_id"] as? String
         switch event {
         case "SessionStart":
-            index.map { sessions[$0].status = .idle }
+            // After a compaction the turn goes on. What a thread does, T3 Code knows better.
+            if raw["source"] as? String != "compact" && s.thread == nil { s.status = .idle }
         case "UserPromptSubmit":
-            resolve(sessionKey: key)
-            if let i = index {
-                sessions[i].status = .working
-                sessions[i].tool = nil
-                sessions[i].turnStarted = Date()
-                sessions[i].prompt = Self.firstLine(raw["prompt"] as? String, limit: 160)
-                sessions[i].action = nil
-                sessions[i].lastMessage = nil
-                sessions[i].reply = nil
-                sessions[i].took = nil
-                sessions[i].note = nil
-                sessions[i].toolCount = 0
-                sessions[i].edited = []
-                sessions[i].pendingChecks = [:]
-                sessions[i].testsPassed = nil
-                sessions[i].committed = false
-                sessions[i].pushed = false
-                lookUpBranch(for: key, cwd: sessions[i].cwd)
-            }
-        case "PreToolUse":
-            if let i = index {
-                let tool = raw["tool_name"] as? String ?? ""
-                let input = raw["tool_input"] as? [String: Any] ?? [:]
-                sessions[i].status = .working
-                sessions[i].tool = tool
-                sessions[i].action = Self.describe(tool: tool, input: input)
-                sessions[i].toolCount += 1
-                if ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"].contains(tool),
-                   let path = (input["file_path"] ?? input["notebook_path"] ?? input["path"]) as? String {
-                    let name = (path as NSString).lastPathComponent
-                    if !sessions[i].edited.contains(name) { sessions[i].edited.append(name) }
-                }
-                let checks = Self.checks(tool: tool, input: input)
-                if !checks.isEmpty {
-                    sessions[i].pendingChecks[raw["tool_use_id"] as? String ?? "last"] = checks.joined(separator: ",")
-                }
-                if let id = raw["tool_use_id"] as? String, Self.fileTools.contains(tool) || Self.shellTools.contains(tool) {
-                    if pendingInputs.count > 64 { pendingInputs.removeAll() }
-                    pendingInputs[id] = (tool, input)
-                }
-            }
-        case "PostToolUse", "PostToolUseFailure":
-            resolve(sessionKey: key)
-            let pending = (raw["tool_use_id"] as? String).flatMap { pendingInputs.removeValue(forKey: $0) }
-            if let i = index {
-                let tool = raw["tool_name"] as? String ?? pending?.tool ?? ""
-                let input = raw["tool_input"] as? [String: Any] ?? pending?.input ?? [:]
-                for outcome in Self.outcomes(tool: tool, input: input, response: raw["tool_response"] ?? raw["error"],
-                                             ok: event == "PostToolUse", interrupted: raw["is_interrupt"] as? Bool ?? false) {
-                    record(outcome, session: key, project: sessions[i].project)
-                }
-            }
-            if let i = index {
-                sessions[i].status = .working
-                let ok = event == "PostToolUse"
-                for check in (sessions[i].pendingChecks.removeValue(forKey: raw["tool_use_id"] as? String ?? "last") ?? "")
-                    .split(separator: ",") {
-                    switch check {
-                    case "test": sessions[i].testsPassed = ok
-                    case "commit": if ok { sessions[i].committed = true }
-                    case "push": if ok { sessions[i].pushed = true }
-                    default: break
+            resolve(sessionKey: key, agent: nil)
+            if let ended = Self.endedTasks(in: raw["prompt"] as? String) {
+                // Not a person: a background task ended and woke the agent. The turn goes on.
+                for task in ended {
+                    s.background.removeAll { $0.id == task.id }
+                    for i in s.helpers.indices where s.helpers[i].agent == task.id || s.helpers[i].id == task.id {
+                        s.helpers[i].end(task.state, at: now)
                     }
                 }
+                (s.status, s.holding, s.took) = (.working, false, nil)
+                s.turnStarted = s.turnStarted ?? now
+            } else {
+                // Nobody types past an open question in a terminal: what the subagents asked is settled too.
+                if s.thread == nil { resolve(sessionKey: key) }
+                s.begin(Self.task(from: raw["prompt"] as? String), at: now)
+                lookUpBranch(for: key, cwd: s.cwd)
             }
-        case "PermissionRequest":
-            let tool = raw["tool_name"] as? String ?? L("Инструмент")
-            let request = Permission(sessionKey: key, provider: provider, tool: tool,
-                                     summary: Self.revealed(Self.summary(tool: tool, input: raw["tool_input"])),
-                                     project: index.map { sessions[$0].project } ?? provider.title,
-                                     suggestions: raw["permission_suggestions"],
-                                     input: raw["tool_input"] as? [String: Any] ?? [:], fd: fd)
-            permissions.append(request)
-            index.map { sessions[$0].status = .waiting }
-            onPermission?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionTimeout) { [weak self] in
-                self?.answer(request.id, with: nil)
+        case "PreToolUse":
+            let tool = raw["tool_name"] as? String ?? "", input = raw["tool_input"] as? [String: Any] ?? [:]
+            (s.status, s.holding, s.tool, s.action) = (.working, false, tool, Self.describe(tool: tool, input: input))
+            s.toolCount += 1
+            s.hookStep = Step(id: id ?? UUID().uuidString, tool: tool, input: input, started: now)
+            s.step = s.hookStep
+            if tool == "TodoWrite" || tool == "update_plan", let list = (input["todos"] ?? input["plan"]) as? [[String: Any]] {
+                s.plan = Plan(list) ?? s.plan
+            }
+            if Self.fileTools.contains(tool), let path = (input["file_path"] ?? input["notebook_path"] ?? input["path"]) as? String {
+                s.edit((path as NSString).lastPathComponent)
+            }
+            let checks = Self.checks(tool: tool, input: input)
+            if !checks.isEmpty { s.pendingChecks[id ?? "last"] = checks.joined(separator: ",") }
+            remember(id, tool, input)
+            if s.thread == nil, tool == "Agent" || tool == "Task", let id {
+                let kind = input["subagent_type"] as? String
+                s.helpers.append(Helper(id: id, title: Self.subject(tool: tool, input: input) ?? kind ?? L("сабагент"), kind: kind,
+                                        provider: provider, model: (input["model"] as? String).map(Self.modelName), started: now))
+            }
+        case "PostToolUse", "PostToolUseFailure":
+            resolve(sessionKey: key, agent: nil)
+            let ok = event == "PostToolUse"
+            for outcome in outcomes(of: raw, ok: ok) { record(outcome, session: key, project: s.project) }
+            if ((raw["tool_input"] as? [String: Any])?["command"] as? String)?.contains("git ") == true { lookUpBranch(for: key, cwd: s.cwd) }
+            s.status = .working
+            s.endStep(id, at: now)
+            for check in (s.pendingChecks.removeValue(forKey: id ?? "last") ?? "").split(separator: ",") {
+                switch check {
+                case "test": s.testsPassed = ok
+                case "commit": if ok { s.committed = true }
+                case "push": if ok { s.pushed = true }
+                default: break
+                }
+            }
+            if s.thread == nil, let i = s.helpers.firstIndex(where: { $0.id == id }) {
+                let result = raw["tool_response"] as? [String: Any] ?? [:]
+                s.helpers[i].agent = result["agentId"] as? String ?? s.helpers[i].agent
+                s.helpers[i].model = (result["resolvedModel"] as? String).map(Self.modelName) ?? s.helpers[i].model
+                s.helpers[i].steps = result["totalToolUseCount"] as? Int ?? s.helpers[i].steps
+                // Started in the background it only begins here.
+                if result["status"] as? String != "async_launched" { s.helpers[i].end(ok ? .done : .failed, at: now) }
             }
         case "Notification":
             // "idle_prompt" ("Claude is waiting for your input") means the turn is over, not that it needs you.
             let text = raw["message"] as? String ?? ""
             let idle = raw["notification_type"] as? String == "idle_prompt" || Self.isIdleNote(text)
-            if let i = index, sessions[i].status != .working, permissions.allSatisfy({ $0.sessionKey != key }) {
-                if idle {
-                    if sessions[i].status != .done { sessions[i].status = .done }
-                    sessions[i].note = nil
-                } else {
-                    sessions[i].status = .attention
-                    sessions[i].note = Self.firstLine(text, limit: 120)
+            guard !permissions.contains(where: { $0.sessionKey == key }) else { break }
+            if s.status == .working {
+                // Esc ends a turn without a Stop event; this note is the first sign of it.
+                if idle && silent > 30 && !s.holding && !s.helpers.contains(where: \.isLive) && !(s.thread != nil && t3Live) {
+                    (s.status, s.turnStarted, s.action) = (.idle, nil, nil)
                 }
+            } else if idle {
+                (s.status, s.note) = (.done, nil)
+            } else {
+                (s.status, s.note) = (.attention, Self.firstLine(text, limit: 120))
             }
         case "Stop":
-            resolve(sessionKey: key)
-            if let i = index {
-                sessions[i].status = .done
-                sessions[i].tool = nil
-                let markdown = (raw["last_assistant_message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let message = Self.plain(markdown)
-                let duration = sessions[i].turnStarted.map { Date().timeIntervalSince($0) }
-                sessions[i].turnStarted = nil
-                sessions[i].took = duration
-                sessions[i].action = nil
-                sessions[i].lastMessage = message.isEmpty ? nil : String(message.prefix(220))
-                sessions[i].reply = markdown.isEmpty ? nil : String(markdown.prefix(12_000))
-                // Short turns (a quick answer you are watching anyway) do not need an island.
-                if (duration ?? 60) >= Settings.agentDoneMinSeconds {
-                    let turn = AgentTurn(provider: provider.rawValue, session: key, project: sessions[i].project,
-                                         message: String(message.prefix(220)), duration: duration, pid: sessions[i].pid,
-                                         terminal: sessions[i].terminal ?? [:], summary: Self.facts(sessions[i]))
-                    onDone?(Island(kind: .agentDone(turn), seconds: 8))
-                    if Settings.agentDoneSound { NSSound(named: "Glass")?.play() }
-                }
+            resolve(sessionKey: key, agent: nil)
+            let told = s.status == .done
+            let tasks = (raw["background_tasks"] as? [[String: Any]] ?? []).filter {
+                !["completed", "failed", "killed"].contains($0["status"] as? String ?? "")
             }
-        case "SessionEnd":
-            resolve(sessionKey: key)
-            sessions.removeAll { $0.id == key }
-            changes.removeAll { $0.session == key }
+            if s.thread == nil { settle(tasks, in: &s, now: now) }
+            (s.tool, s.action) = (nil, nil)
+            s.endStep(nil, at: now)
+            let words = raw["last_assistant_message"] as? String ?? ""
+            if tasks.contains(where: { Self.agentTasks.contains($0["type"] as? String ?? "") }) {
+                // The agents it started still work; their results wake it.
+                (s.status, s.holding, s.said) = (.working, true, String(Self.plain(words).prefix(400)))
+                s.answered(words)
+                break
+            }
+            if !told { s.took = s.turnStarted.map { now.timeIntervalSince($0) } }
+            (s.status, s.holding, s.turnStarted) = (.done, false, nil)
+            s.answered(words)
+            // Short turns (a quick answer you are watching anyway) do not need an island.
+            if !told && (s.took ?? 60) >= Settings.agentDoneMinSeconds { announce(s, .done) }
         default:
             break
         }
+        store(s)
+    }
+
+    /// An agent's process ended. A thread of T3 Code stays: T3 Code ends the process of a quiet thread, and starts another
+    /// one when you give the thread to another agent.
+    private func end(_ key: String, agent: String?, pid: Int32) {
+        if let agent { return resolve(sessionKey: key, agent: agent) }
+        guard let i = sessions.firstIndex(where: { $0.id == key }) else { return resolve(sessionKey: key) }
+        guard sessions[i].thread != nil && t3Live else {
+            resolve(sessionKey: key)
+            sessions.remove(at: i)
+            changes.removeAll { $0.session == key }
+            return
+        }
+        guard pid <= 1 || sessions[i].pid <= 1 || sessions[i].pid == pid else { return }   // the thread has a new agent already
+        resolve(sessionKey: key)
+        if sessions[i].pid != 0 { sessions[i].pid = 0 }
+    }
+
+    private func store(_ session: Session) {
+        var s = session
+        // The agent may go on while one of its subagents waits for an answer.
+        if s.status == .working && permissions.contains(where: { $0.sessionKey == s.id }) { s.status = .waiting }
+        if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.insert(s, at: 0) }
+    }
+
+    /// An event from inside a subagent, or from the agent of a delegated task: it tells what that helper does and leaves
+    /// the main agent's own step alone.
+    private func helperEvent(_ event: String, of agent: String, call: String?, in s: inout Session, raw: [String: Any],
+                             provider: Provider, now: Date) {
+        if let kind = raw["agent_type"] as? String, !kind.isEmpty { kinds[agent] = kind }
+        let id = raw["tool_use_id"] as? String
+        switch event {
+        case "PreToolUse":
+            let tool = raw["tool_name"] as? String ?? "", input = raw["tool_input"] as? [String: Any] ?? [:]
+            remember(id, tool, input)
+            let step = Step(id: id ?? UUID().uuidString, tool: tool, input: input, started: now)
+            helperSteps[agent] = step
+            guard s.thread == nil else { return }   // T3 Code lists the helpers of its threads
+            let kind = kinds[agent]
+            var i = s.helpers.firstIndex { $0.agent == agent } ?? s.helpers.firstIndex { $0.id == call }
+                ?? s.helpers.firstIndex { $0.agent == nil && $0.isLive && $0.kind == kind }
+            if i == nil {
+                s.helpers.append(Helper(id: agent, title: kind ?? L("сабагент"), kind: kind, provider: provider, started: now))
+                i = s.helpers.count - 1
+            }
+            if let i {
+                (s.helpers[i].agent, s.helpers[i].state, s.helpers[i].ended, s.helpers[i].step) = (agent, .working, nil, step)
+                s.helpers[i].steps += 1
+            }
+            if s.status == .done || s.status == .idle { (s.status, s.holding) = (.working, true) }
+        case "PostToolUse", "PostToolUseFailure":
+            resolve(sessionKey: s.id, agent: agent)
+            for outcome in outcomes(of: raw, ok: event == "PostToolUse") {
+                record(outcome, session: s.id, project: s.project)
+                s.add(outcome)
+            }
+            if helperSteps[agent]?.id == id { helperSteps[agent]?.ended = now }
+            if let i = s.helpers.firstIndex(where: { $0.agent == agent && $0.step?.id == id }) { s.helpers[i].step?.ended = now }
+            if s.status == .waiting && !permissions.contains(where: { $0.sessionKey == s.id }) { s.status = .working }
+        case "UserPromptSubmit", "Stop":
+            resolve(sessionKey: s.id, agent: agent)
+        default:
+            break
+        }
+    }
+
+    /// What still runs when the agent stops: Claude Code lists its background commands and subagents.
+    private func settle(_ tasks: [[String: Any]], in s: inout Session, now: Date) {
+        s.background = tasks.compactMap { Background(hook: $0) }
+        var live = Set<String>()
+        for task in tasks where Self.agentTasks.contains(task["type"] as? String ?? "") {
+            guard let id = task["id"] as? String else { continue }
+            live.insert(id)
+            guard !s.helpers.contains(where: { $0.agent == id || $0.id == id }) else { continue }
+            let kind = task["agent_type"] as? String
+            let title = Self.firstLine(task["description"] as? String, limit: 90) ?? task["name"] as? String ?? kind ?? L("сабагент")
+            s.helpers.append(Helper(id: id, title: title, kind: kind, provider: s.provider, started: now))
+        }
+        for i in s.helpers.indices where s.helpers[i].isLive && !live.contains(s.helpers[i].agent ?? s.helpers[i].id) {
+            s.helpers[i].end(.done, at: now)
+        }
+    }
+
+    private func ask(_ raw: [String: Any], for s: Session, agent: String?, provider: Provider, fd: Int32) {
+        let tool = raw["tool_name"] as? String ?? L("Инструмент")
+        let request = Permission(sessionKey: s.id, provider: provider, agent: agent, tool: tool,
+                                 summary: Self.revealed(Self.summary(tool: tool, input: raw["tool_input"])), project: s.project,
+                                 suggestions: raw["permission_suggestions"], input: raw["tool_input"] as? [String: Any] ?? [:], fd: fd)
+        permissions.append(request)
+        asked[s.id] = Date()
+        // T3 Code was read before the hook came: the card takes the place of the drop.
+        if questions.remove(s.id) != nil { onAnswered?(s.id) }
+        onPermission?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionTimeout) { [weak self] in
+            self?.answer(request.id, with: nil)
+        }
+    }
+
+    private func remember(_ id: String?, _ tool: String, _ input: [String: Any]) {
+        guard let id, Self.fileTools.contains(tool) || Self.shellTools.contains(tool) else { return }
+        if pendingInputs.count > 64 { pendingInputs.removeAll() }
+        pendingInputs[id] = (tool, input)
+    }
+
+    private func outcomes(of raw: [String: Any], ok: Bool) -> [Outcome] {
+        let pending = (raw["tool_use_id"] as? String).flatMap { pendingInputs.removeValue(forKey: $0) }
+        return Self.outcomes(tool: raw["tool_name"] as? String ?? pending?.tool ?? "",
+                             input: raw["tool_input"] as? [String: Any] ?? pending?.input ?? [:],
+                             response: raw["tool_response"] ?? raw["error"], ok: ok, interrupted: raw["is_interrupt"] as? Bool ?? false)
+    }
+
+    /// A drop about a turn that ended, broke off or waits for the user.
+    private func announce(_ s: Session, _ state: AgentTurn.State, message: String? = nil) {
+        // What the turn has changed and checked matters at its end, not beside a question or an error.
+        let turn = AgentTurn(state: state, provider: s.provider.rawValue, session: s.id, title: s.title, project: s.project,
+                             message: message ?? s.lastMessage ?? "", duration: s.took, pid: s.pid, terminal: s.terminal ?? [:],
+                             summary: state == .done ? Self.facts(s) : [])
+        // A question stays as long as a request does.
+        onDone?(Island(kind: .agentDone(turn), seconds: state == .waiting ? 30 : 8))
+        if Settings.agentDoneSound { NSSound(named: state == .failed ? "Basso" : "Glass")?.play() }
     }
 
     /// Edits of one file add up in its row, which moves to the top; the newest test run replaces the one before; a
@@ -474,7 +730,10 @@ final class AgentHub: ObservableObject {
             break
         }
         changes.insert(Change(session: session, project: project, outcome: outcome), at: 0)
-        if changes.count > 40 { changes.removeLast(changes.count - 40) }
+        // Each session keeps its own: one busy agent must not push out what the others did.
+        let own = changes.indices.filter { changes[$0].session == session }
+        if own.count > 40, let last = own.last { changes.remove(at: last) }
+        if changes.count > 200 { changes.removeLast(changes.count - 200) }
     }
 
     /// Answers a pending request. `nil` closes it without a decision, so the terminal asks as usual.
@@ -485,6 +744,7 @@ final class AgentHub: ObservableObject {
         guard let index = permissions.firstIndex(where: { $0.id == id }) else { return }
         let request = permissions.remove(at: index)
         if let decision {
+            asked[request.sessionKey] = Date()
             var body: [String: Any] = ["behavior": decision == .deny ? "deny" : "allow"]
             if decision == .deny { body["message"] = message ?? L("Отклонено в Nook") }
             if decision == .always, let suggestions = request.suggestions { body["updatedPermissions"] = suggestions }
@@ -496,7 +756,9 @@ final class AgentHub: ObservableObject {
                 _ = data.withUnsafeBytes { send(request.fd, $0.baseAddress, data.count, 0) }
             }
             if let i = sessions.firstIndex(where: { $0.id == request.sessionKey }) {
-                sessions[i].status = decision == .deny ? .idle : .working
+                let more = permissions.contains { $0.sessionKey == request.sessionKey }
+                // A subagent that was refused does not stop the main agent.
+                sessions[i].status = more ? .waiting : decision == .deny && request.agent == nil ? .idle : .working
             }
         }
         close(request.fd)
@@ -508,18 +770,204 @@ final class AgentHub: ObservableObject {
         permissions.filter { $0.sessionKey == sessionKey }.forEach { answer($0.id, with: nil) }
     }
 
+    /// Only the cards of one agent: a subagent's question stays open while the main agent goes on.
+    private func resolve(sessionKey: String, agent: String?) {
+        permissions.filter { $0.sessionKey == sessionKey && $0.agent == agent }.forEach { answer($0.id, with: nil) }
+    }
+
     /// Drops sessions whose agent exited, finished ones after a while (the next prompt brings them back),
     /// and anything silent for six hours. Assigns only on a real change: no redraw or disk write every 5 s.
     private func prune() {
         let now = Date()
-        let kept = sessions.filter { session in
+        let shown = Set(sessions.map(\.id))
+        heardThreads = heardThreads.filter { thread, at in
+            now.timeIntervalSince(at) < 6 * 3600 || shown.contains(Session.key(thread: t3.parents[thread] ?? thread))
+        }
+        asked = asked.filter { now.timeIntervalSince($0.value) < 600 }
+        if kinds.count > 200 { kinds = [:] }
+        if helperSteps.count > 200 { helperSteps = [:] }
+        var kept = sessions.filter { session in
+            if session.thread != nil && t3Live { return true }   // `apply` decides
             if session.pid > 1, kill(session.pid, 0) != 0, errno == ESRCH { return false }
             let quiet = now.timeIntervalSince(session.updated)
             if session.status == .done || session.status == .idle { return quiet <= Settings.finishedSessionTTL }
             return quiet <= 6 * 3600
         }
-        if kept.count != sessions.count { sessions = kept }
+        for i in kept.indices where kept[i].thread == nil && kept[i].holding && kept[i].status == .working
+            && now.timeIntervalSince(kept[i].updated) > 900 { kept[i].stopWaiting(at: now) }
+        if kept != sessions { sessions = kept }
     }
+
+    // MARK: Threads of T3 Code
+
+    /// Joins T3 Code's threads with what the hooks say. `read` is when the reading began: a hook event after it is newer.
+    func apply(_ snapshot: T3Code.Snapshot, _ found: [T3Code.Found], read: Date, live: Bool) {
+        let first = live && !t3Live, last = t3
+        (t3, t3Live) = (snapshot, live)
+        let old = sessions
+        var list = old
+        if live { moveToThreads(&list) }
+        for t in snapshot.threads.sorted(by: { ($0.started ?? .distantPast) < ($1.started ?? .distantPast) }) {
+            let key = Session.key(thread: t.id)
+            // Answered in T3 Code, or never asked there (it settles some calls by itself): Nook's card closes.
+            if t.phase != .waiting {
+                for card in permissions where card.sessionKey == key
+                    && (card.created < t.answered ?? .distantPast || read.timeIntervalSince(card.created) > 4) { answer(card.id, with: nil) }
+            }
+            let i = list.firstIndex { $0.id == key }
+            switch (i, joined(t, i.map { list[$0] }, read: read)) {
+            case (let i?, let s?): list[i] = s
+            case (let i?, nil): list.remove(at: i)
+            case (nil, let s?): list.insert(s, at: 0)
+            case (nil, nil): break
+            }
+        }
+        let shown = Set(snapshot.threads.map(\.id))
+        list.removeAll { s in
+            guard let thread = s.thread, !shown.contains(thread) else { return false }
+            // Closed T3 Code: its agents may still run for a moment, then `prune` sees their processes end.
+            return live ? read.timeIntervalSince(s.heard ?? .distantPast) > 5 : s.heard == nil || s.pid <= 1
+        }
+        for item in found {
+            let key = Session.key(thread: item.thread)
+            guard let i = list.firstIndex(where: { $0.id == key }) else { continue }
+            record(item.outcome, session: key, project: list[i].project)
+            // The drop tells of this turn; the result may still be from the one before.
+            if item.at >= list[i].turn ?? .distantPast { list[i].add(item.outcome) }
+            if case .commit = item.outcome { lookUpBranch(for: key, cwd: list[i].cwd) }
+        }
+        if list != sessions { sessions = list }
+        // A thread that went away takes its results along.
+        let keys = Set(list.map(\.id))
+        if changes.contains(where: { $0.session.hasPrefix("t3:") && !keys.contains($0.session) }) {
+            changes.removeAll { $0.session.hasPrefix("t3:") && !keys.contains($0.session) }
+        }
+        if !first { news(since: old, last) }
+        t3Read = read
+    }
+
+    /// T3 Code was switched off in the settings: its threads go, their questions stay with T3 Code.
+    func forgetThreads() {
+        for s in sessions where s.thread != nil { resolve(sessionKey: s.id) }
+        if sessions.contains(where: { $0.thread != nil }) { sessions.removeAll { $0.thread != nil } }
+        (t3, t3Live, heardThreads) = (T3Code.Snapshot(), false, [:])
+    }
+
+    /// The first events of an agent may come before T3 Code has written which thread, or whose delegated task, it works for.
+    private func moveToThreads(_ list: inout [Session]) {
+        for session in list {
+            guard let thread = session.thread ?? t3.natives[session.id] else { continue }
+            let root = t3.parents[thread], key = Session.key(thread: root ?? thread)
+            guard key != session.id else { continue }
+            for i in permissions.indices where permissions[i].sessionKey == session.id {
+                permissions[i].sessionKey = key
+                if root != nil { permissions[i].agent = permissions[i].agent ?? thread }
+            }
+            for i in changes.indices where changes[i].session == session.id { changes[i].session = key }
+            guard let i = list.firstIndex(where: { $0.id == session.id }) else { continue }
+            if root != nil || list.contains(where: { $0.id == key }) { list.remove(at: i) } else { list[i].id = key }
+        }
+    }
+
+    /// One thread: T3 Code knows the title, the subagents and the end of a turn, the hooks know the last seconds.
+    /// nil: nothing to show (finished long ago, or put away in T3 Code).
+    private func joined(_ t: T3Thread, _ old: Session?, read: Date) -> Session? {
+        let key = Session.key(thread: t.id), asking = permissions.contains { $0.sessionKey == key }
+        let heard = old?.heard, current = read.timeIntervalSince(heard ?? .distantPast) >= 2
+        let ago = read.timeIntervalSince(t.ended ?? .distantPast)
+        if t.isOver(at: read, ttl: Settings.finishedSessionTTL) && current && !asking { return nil }
+
+        var s = old ?? Session(id: key, provider: t.provider, cwd: t.folder, status: .idle, updated: t.active, pid: 0)
+        (s.provider, s.title, s.projectName) = (t.provider, t.title.isEmpty ? nil : t.title, t.project.isEmpty ? nil : t.project)
+        (s.model, s.effort, s.context) = (t.model ?? s.model, t.effort ?? s.effort, t.context)
+        (s.background, s.said, s.updated) = (t.background, t.said, max(s.updated, t.active))
+        s.plan = t.plan ?? (s.turn == t.started ? s.plan : nil)
+        // T3 Code keeps the branch the thread began on; the folder knows the one it is on now.
+        s.branch = s.branch ?? t.branch
+        if heard == nil { s.cwd = t.folder }
+        if s.terminal == nil { s.terminal = ["__CFBundleIdentifier": T3Code.bundleID, "T3CODE_THREAD_ID": t.id] }
+        s.helpers = t.helpers.map { helper in
+            guard let agent = helper.agent else { return helper }
+            var helper = helper
+            helper.kind = kinds[agent]
+            if helper.isLive { helper.step = Step.now(hook: helperSteps[agent], read: helper.step, since: helper.started, reading: read) }
+            return helper
+        }
+        s.step = t.step == nil && current ? nil : Step.now(hook: s.hookStep, read: t.step, since: t.started ?? .distantPast, reading: read)
+
+        if s.status == .waiting && !asking && t.phase == .working && isAnswered(t) { s.status = .working }
+        guard current || old == nil else { return s }
+        if s.turn != t.started {
+            s.turn = t.started
+            if (heard ?? .distantPast) < (t.started ?? .distantPast) || heard == nil {   // no hook has begun this turn
+                s.forgetFacts()
+                lookUpBranch(for: key, cwd: t.folder)
+            }
+        }
+        (s.prompt, s.toolCount, s.holding, s.failure, s.choices) = (t.prompt, t.steps, t.holding, t.failure, t.choices)
+        if asking {
+            s.status = .waiting
+            return s
+        }
+        switch t.phase {
+        case .waiting:
+            (s.status, s.note, s.turnStarted) = (.attention, t.question, t.started)
+        case .working:
+            // The hook has reported the end of this turn; T3 Code still closes it.
+            if let heard, s.status == .done, !t.holding, t.started ?? .distantPast < heard, t.active < heard.addingTimeInterval(3) { break }
+            (s.status, s.note, s.turnStarted, s.took) = (.working, nil, t.started, nil)
+        case .done, .failed, .stopped:
+            // The agent's own word about the end is on its way, if it has hooks in this turn.
+            if let heard, s.status == .working, ago < 3, heard >= t.started ?? .distantPast { break }
+            s.status = t.phase == .stopped ? .idle : .done
+            if let started = t.started, let ended = t.ended { s.took = ended.timeIntervalSince(started) }
+            (s.tool, s.action, s.note, s.turnStarted) = (nil, nil, nil, nil)
+            if s.step?.ended == nil { s.step?.ended = t.ended }
+            if let words = t.words, s.reply != words { s.answered(words) }
+        }
+        return s
+    }
+
+    /// T3 Code has taken an answer since Nook last showed, or answered, a card of this thread.
+    private func isAnswered(_ t: T3Thread) -> Bool {
+        (asked[Session.key(thread: t.id)] ?? .distantPast) < (t.answered ?? .distantPast)
+    }
+
+    /// Drops for what only T3 Code knows: a question without a card, the end of a turn whose agent has no hooks.
+    private func news(since old: [Session], _ last: T3Code.Snapshot) {
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for s in sessions where s.thread != nil {
+            let was = before[s.id], t = t3.threads.first { $0.id == s.thread }
+            // A turn may begin and end between two readings (its rows come a moment late); one with hooks has told of its end itself.
+            let isMissed = was?.turn != s.turn && (s.heard ?? .distantPast) < (s.turn ?? .distantPast)
+                && (t?.ended ?? .distantPast) > t3Read.addingTimeInterval(-5)
+            switch s.status {
+            case .attention:
+                if was?.status == .attention {
+                    // The same question, unless T3 Code has taken an answer in between.
+                    guard t?.answered != last.threads.first(where: { $0.id == s.thread })?.answered else { break }
+                    if questions.remove(s.id) != nil { onAnswered?(s.id) }
+                } else {
+                    // Not the one just answered in Nook: T3 Code has yet to hear of it.
+                    guard was?.status != .waiting, t.map(isAnswered) ?? false || Date().timeIntervalSince(asked[s.id] ?? .distantPast) > 180
+                    else { break }
+                }
+                questions.insert(s.id)
+                announce(s, .waiting, message: s.note)
+            case .done where was?.isLive == true || isMissed:
+                if let failure = s.failure { announce(s, .failed, message: failure) }
+                else if (s.took ?? 0) >= Settings.agentDoneMinSeconds { announce(s, .done) }
+            default:
+                break
+            }
+        }
+        for id in questions where sessions.first(where: { $0.id == id })?.status != .attention {
+            questions.remove(id)
+            onAnswered?(id)
+        }
+    }
+
+    // MARK: Processes
 
     private static func processName(_ pid: Int32) -> String? {
         var info = kinfo_proc()
@@ -621,50 +1069,45 @@ final class AgentHub: ObservableObject {
     /// What a shell command does that is worth reporting: a test run, `git commit`, `git push` (one command can do several).
     static func checks(tool: String, input: [String: Any]) -> [String] {
         guard ["Bash", "shell", "exec_command", "local_shell"].contains(tool) else { return [] }
-        let command = (input["command"] as? String) ?? (input["command"] as? [String])?.joined(separator: " ") ?? (input["cmd"] as? String) ?? ""
-        var found: [String] = []
+        let command = bare((input["command"] as? String) ?? (input["command"] as? [String])?.joined(separator: " ") ?? (input["cmd"] as? String) ?? "")
+        let range = NSRange(command.startIndex..., in: command)
+        return checkRules.compactMap { check, rules in rules.contains { $0.firstMatch(in: command, range: range) != nil } ? check : nil }
+    }
+
+    /// Compiled once: every command of every agent goes through them, hundreds at a time when Nook starts.
+    private static let checkRules: [(String, [NSRegularExpression])] = {
         let git = #"\bgit\s+(?:-[Cc]\s+\S+\s+)*"#
-        if command.range(of: git + "commit\\b", options: .regularExpression) != nil { found.append("commit") }
-        if command.range(of: git + "push\\b", options: .regularExpression) != nil { found.append("push") }
-        let tests = [#"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b"#, #"\b(?:swift|cargo|go|dotnet|deno|mix|flutter)\s+test\b"#,
-                     #"\b(?:pytest|jest|vitest|mocha|rspec|phpunit|ctest|tox)\b"#, #"\bmake\s+(?:test|check)\b"#,
+        let options = #"(?:\s+(?:-(?:-filter|-prefix|-dir|-cwd|-workspace|-project|F|C|w)(?:=|\s+)\S+|-\S+))*"#
+        // A runner counts where a command stands: "pip install pytest" and "cat jest.config.js" test nothing.
+        let start = #"(?:^|[\n;&|({"'])\s*(?:\w+=\S*\s+)*(?:(?:do|then|else|sudo|time|env|npx|bunx|node|timeout\s+\S+|(?:npm|pnpm|yarn|bun|uv|poetry|pipenv|pdm|hatch|bundle)"#
+            + options + #"(?:\s+(?:run|exec|dlx|x))?)"# + options + #"\s+(?:\w+=\S*\s+)*)*"#
+        let runner = #"(?:[^\s"';&|]*/)?(?:pytest|jest|vitest|mocha|rspec|phpunit|ctest|tox)(?:\.[cm]?js)?(?![\w./=-])"#
+        let tests = [#"\b(?:npm|pnpm|yarn|bun)"# + options + #"(?:\s+(?:run|workspace\s+\S+))?"# + options + #"\s+test\b"#,
+                     #"\b(?:swift|cargo|go|dotnet|deno|mix|flutter)\s+test\b"#, start + runner, #"\bmake\s+(?:test|check)\b"#,
                      #"\bxcodebuild\b.*\btest\b"#, #"\bgradlew?\s+test\b"#, #"\bpython3?\s+-m\s+(?:pytest|unittest)\b"#]
-        if tests.contains(where: { command.range(of: $0, options: .regularExpression) != nil }) { found.append("test") }
-        return found
+        return [("commit", [git + #"commit\b"#]), ("push", [git + #"push\b"#]), ("test", tests)]
+            .map { ($0, $1.map { try! NSRegularExpression(pattern: $0) }) }
+    }()
+
+    /// The command without the texts in it: what stands in quotes, comments and heredocs does not run ("git commit -m 'Fix
+    /// npm test'" tests nothing), unless a shell gets it with `-c`.
+    static func bare(_ command: String) -> String {
+        let heredoc = #"(?s)(?<!<)(<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\2[^\n]*)\n(?:(?:.*?\n)??[ \t]*\3(?!\w)|.*\z)"#
+        let quoted = #""(?:[^"\\]|\\.)*"|'[^']*'"#
+        return String(command.prefix(20_000))
+            .replacingOccurrences(of: heredoc, with: "$1\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(\\.|-l?c\s+(?:"# + quoted + "))|" + quoted + #"|(?<!\S)#[^\n]*"#, with: "$1\"\"", options: .regularExpression)
     }
 
     static func isIdleNote(_ text: String) -> Bool {
         text.localizedCaseInsensitiveContains("waiting for your input")
     }
 
-    private static func firstLine(_ text: String?, limit: Int) -> String? {
-        guard let line = text?.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
-        else { return nil }
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.count > limit ? String(trimmed.prefix(limit)) + "…" : trimmed
-    }
-
     /// "Edit · Views.swift", "Bash · npm test", "grifs · search_sections".
     static func describe(tool: String, input: [String: Any]) -> String {
-        var name = tool
-        if tool.hasPrefix("mcp__") {
-            let parts = tool.dropFirst(5).components(separatedBy: "__")
-            name = parts.count >= 2 ? "\(parts[0].components(separatedBy: "_").last ?? parts[0]) · \(parts[1])" : tool
-            return name
-        }
-        func file(_ key: String) -> String? { (input[key] as? String).map { ($0 as NSString).lastPathComponent } }
-        let detail: String? = switch tool {
-        case "Bash": (input["description"] as? String) ?? firstLine(input["command"] as? String, limit: 60)
-        case "Read", "Edit", "Write", "MultiEdit": file("file_path")
-        case "NotebookEdit": file("notebook_path")
-        case "Grep", "Glob": (input["pattern"] as? String).map { L("«\($0)»") }
-        case "WebFetch": (input["url"] as? String).flatMap { URL(string: $0)?.host }
-        case "WebSearch": input["query"] as? String
-        case "Task", "Agent": input["description"] as? String
-        default: nil
-        }
-        guard let detail, !detail.isEmpty else { return name }
-        return "\(name) · \(detail.count > 70 ? String(detail.prefix(70)) + "…" : detail)"
+        guard let about = subject(tool: tool, input: input), !about.isEmpty else { return tool }
+        if tool.hasPrefix("mcp__") { return about }
+        return "\(tool) · \(about.count > 70 ? String(about.prefix(70)) + "…" : about)"
     }
 
     // MARK: Long shell commands
@@ -796,7 +1239,7 @@ final class AgentHub: ObservableObject {
     /// Only identifiers are taken from an agent's environment, never a program path to run.
     private static let terminalKeys: Set<String> = ["__CFBundleIdentifier", "TERM_PROGRAM",
                                                     "HERDR_WORKSPACE_ID", "HERDR_TAB_ID", "HERDR_PANE_ID",
-                                                    "TMUX", "TMUX_PANE"]
+                                                    "TMUX", "TMUX_PANE", "T3CODE_THREAD_ID"]
 
     /// herdr from its usual install locations only.
     static var herdrBinary: String? {
@@ -854,6 +1297,9 @@ final class AgentHub: ObservableObject {
     static func focus(pid: Int32, terminal: [String: String]?) {
         let t = terminal ?? [:]
         DispatchQueue.global(qos: .userInitiated).async {
+            if let thread = t["T3CODE_THREAD_ID"], let link = T3Code.link(to: thread) {
+                return DispatchQueue.main.async { NSWorkspace.shared.open(link) }
+            }
             if let workspace = t["HERDR_WORKSPACE_ID"], let tab = t["HERDR_TAB_ID"], let bin = herdrBinary {
                 run(bin, ["workspace", "focus", workspace])
                 run(bin, ["tab", "focus", tab])
@@ -896,7 +1342,7 @@ final class AgentHub: ObservableObject {
     /// Never while a request or a terminal dialog may be open (waiting, attention): typed text and Enter could
     /// pick an option there.
     func canReply(_ session: Session) -> Bool {
-        guard session.status == .done || session.status == .idle,
+        guard session.thread == nil, session.status == .done || session.status == .idle,
               permissions.allSatisfy({ $0.sessionKey != session.id }) else { return false }
         let t = session.terminal ?? [:]
         return (t["HERDR_PANE_ID"] != nil && Self.herdrBinary != nil) || (t["TMUX_PANE"] != nil && t["TMUX"] != nil)
@@ -1246,7 +1692,8 @@ extension AgentHub.Session {
         updated = try c.decodeIfPresent(Date.self, forKey: .updated) ?? Date()
         pid = try c.decodeIfPresent(Int32.self, forKey: .pid) ?? 0
         turnStarted = try c.decodeIfPresent(Date.self, forKey: .turnStarted)
-        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        // Versions before T3 Code saved a finished subagent's report as the person's words.
+        prompt = AgentHub.task(from: try c.decodeIfPresent(String.self, forKey: .prompt))
         action = try c.decodeIfPresent(String.self, forKey: .action)
         lastMessage = try c.decodeIfPresent(String.self, forKey: .lastMessage)
         reply = try c.decodeIfPresent(String.self, forKey: .reply)

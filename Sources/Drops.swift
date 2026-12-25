@@ -23,7 +23,8 @@ extension Island {
     /// The halo's colour: what the event means.
     var tone: Color {
         switch kind {
-        case .agentDone, .agentsDone, .call: return Tone.done
+        case .agentDone(let turn): return turn.state.tone
+        case .agentsDone, .call: return Tone.done
         case .notification(let bundleID, _, _, _): return IconColors.of(bundleID)?.first ?? Tone.info
         case .airpods: return Tone.ink
         case .airpodsAway: return Tone.attention
@@ -41,6 +42,38 @@ extension Island {
     }
 }
 
+extension AgentTurn.State {
+    var tone: Color {
+        switch self {
+        case .done: return Tone.done
+        case .waiting: return Tone.attention
+        case .failed: return Tone.deny
+        }
+    }
+
+    /// After the thread's name: "Nook готово".
+    var word: String {
+        switch self {
+        case .done: return L("готово")
+        case .waiting: return L("ждёт тебя")
+        case .failed: return L("ошибка")
+        }
+    }
+}
+
+extension AgentTurn {
+    var name: String { title ?? project }
+    /// What the drop says under the name.
+    var text: String {
+        if !message.isEmpty { return message }
+        return state == .waiting ? L("ответь на вопрос агента") : L("ход завершён")
+    }
+    /// Runs in T3 Code: its place is a thread there, not a terminal.
+    var inT3Code: Bool { session.hasPrefix("t3:") || terminal["T3CODE_THREAD_ID"] != nil }
+    /// A question or an error: shown whole at once. The words of a finished turn unfold on hover.
+    var urgent: Bool { state != .done }
+}
+
 extension NotchModel {
     /// Concave corners where a drop leaves the menu bar (the panel keeps 8 pt).
     static let dropEar: CGFloat = 12
@@ -55,7 +88,7 @@ extension NotchModel {
         let open = Spacing.under + Spacing.bottom
         switch island.kind {
         case .agentDone(let turn):
-            return (480, open + 40 + (islandHovered ? DropView.moreHeight(turn) : 0), 26, Self.dropEar)
+            return (480, open + 40 + (islandHovered || turn.urgent ? DropView.moreHeight(turn) : 0), 26, Self.dropEar)
         case .agentsDone(let turns):
             let n = CGFloat(turns.count)
             return (480, open + 34 * n + (n - 1) * (2 * Spacing.gap + 1), 26, Self.dropEar)
@@ -91,13 +124,12 @@ extension NotchModel {
 }
 
 struct DropView: View {
-    /// How much an agent's drop grows on hover: the rest of its message (up to three lines in the ~255 pt
-    /// column beside the button) and the facts row. Nothing more to show, no growth.
+    /// How much an agent's drop grows to show the rest of its message (up to three lines in the ~255 pt column
+    /// beside the button) and the facts row. Nothing more to show, no growth.
     static func moreHeight(_ turn: AgentTurn) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 12.5)
         let line = NSLayoutManager().defaultLineHeight(for: font)
-        let text = turn.message.isEmpty ? L("ход завершён") : turn.message
-        let height = (text as NSString).boundingRect(with: CGSize(width: 255, height: CGFloat.greatestFiniteMagnitude),
+        let height = (turn.text as NSString).boundingRect(with: CGSize(width: 255, height: CGFloat.greatestFiniteMagnitude),
                                                       options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
         let lines = min(3, max(1, Int((height / line - 0.05).rounded(.up))))
         let needed = 18 + 3 + CGFloat(lines) * line + (turn.summary.isEmpty ? 0 : 4 + 14)
@@ -199,14 +231,15 @@ struct DropView: View {
     }
 
     private func glyph(_ provider: String) -> some View {
-        Text(provider == "codex" ? "◎" : "✳︎").foregroundStyle(Tone.ink)
+        Text(AgentHub.Provider(rawValue: provider).glyph).foregroundStyle(Tone.ink)
     }
 
     @ViewBuilder private var bandLeft: some View {
         switch island.kind {
         case .agentDone(let turn):
             glyph(turn.provider)
-            Text(turn.provider == "codex" ? "Codex" : "Claude")
+            // Below is the project, or the thread's own title: then the project stands up here, and the sign names the agent.
+            Text(turn.title == nil ? AgentHub.Provider(rawValue: turn.provider).title : turn.project)
         case .agentsDone(let turns):
             Text(Format.count(turns.count, "агент", "агента", "агентов")).foregroundStyle(.white)
         case .notification(let bundleID, let app, _, _):
@@ -328,17 +361,18 @@ struct DropView: View {
         case .hog(let hog, let agent): hogBody(hog, agent: agent)
         default:
             VStack(alignment: .leading, spacing: Spacing.gap) {
-                // On hover an agent's message goes on past its first line, in the same place: it is not repeated.
-                let extra: CGFloat = if case .agentDone(let turn) = island.kind, model.islandHovered { Self.moreHeight(turn) } else { 0 }
+                // An agent's message goes on past its first line, in the same place: it is not repeated.
+                let turn: AgentTurn? = if case .agentDone(let turn) = island.kind { turn } else { nil }
+                let extra = turn.map { model.islandHovered || $0.urgent ? Self.moreHeight($0) : 0 } ?? 0
                 let more = extra > 0
                 HStack(alignment: .top, spacing: 13) {
                     icon.frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 3) {
                         title.font(.system(size: 15, weight: .bold)).lineLimit(1)
-                        subtitle.font(.system(size: 12.5)).foregroundStyle(.white.opacity(more ? 0.8 : 0.6))
+                        subtitle.font(.system(size: 12.5)).foregroundStyle(.white.opacity(more || turn?.urgent == true ? 0.8 : 0.6))
                             .lineLimit(more ? 3 : 1)
                             .fixedSize(horizontal: false, vertical: more)
-                        if more, case .agentDone(let turn) = island.kind, !turn.summary.isEmpty {
+                        if more, let turn, !turn.summary.isEmpty {
                             TurnFacts(facts: turn.summary).frame(height: 14).padding(.top, 4).transition(.opacity)
                         }
                     }
@@ -383,7 +417,11 @@ struct DropView: View {
 
     @ViewBuilder private var title: some View {
         switch island.kind {
-        case .agentDone(let turn): Text(turn.project) + Text(L(" готово")).foregroundColor(Tone.done)
+        case .agentDone(let turn):
+            HStack(spacing: 5) {
+                Text(turn.name)
+                Text(turn.state.word).foregroundStyle(turn.state.tone).fixedSize()
+            }
         case .notification(_, _, let title, _): Text(title)
         case .call(let name, _): Text(name.isEmpty ? L("Входящий звонок") : name)
         case .airpods(let name, _), .airpodsAway(let name, _, _): Text(name)
@@ -401,7 +439,7 @@ struct DropView: View {
 
     @ViewBuilder private var subtitle: some View {
         switch island.kind {
-        case .agentDone(let turn): Text(turn.message.isEmpty ? L("ход завершён") : turn.message)
+        case .agentDone(let turn): Text(turn.text)
         case .notification(_, _, _, let body): Text(body.isEmpty ? L("новое сообщение") : body)
         case .call: Text("входящий звонок")
         case .airpods(_, let levels):
@@ -431,8 +469,12 @@ struct DropView: View {
                     .buttonStyle(.pill(.primary, small: true))
                     .help("Написать агенту прямо из Nook. Клик по капле открывает вкладку «Агенты»")
             } else {
-                Button("Терминал") { AgentHub.focus(pid: turn.pid, terminal: turn.terminal); model.dismissIsland() }
-                    .buttonStyle(.pill(.ghost, small: true))
+                Button(!turn.inT3Code ? L("Терминал") : turn.state == .waiting ? L("Ответить") : L("Открыть")) {
+                    AgentHub.focus(pid: turn.pid, terminal: turn.terminal)
+                    model.dismissIsland()
+                }
+                    .buttonStyle(.pill(turn.state == .waiting ? .primary : .ghost, small: true))
+                    .help(turn.inT3Code ? L("Открыть этот тред в T3 Code") : L("Открыть терминал агента"))
             }
         case .download(_, let path):
             HStack(spacing: 6) {
@@ -559,7 +601,8 @@ struct DropView: View {
     /// A click on the drop opens the tab it belongs to; apps and terminals open themselves.
     private func primaryAction() {
         switch island.kind {
-        case .agentDone, .agentsDone, .limit, .request: model.open(tab: .ai); return
+        case .agentDone(let turn): model.agentFocus = turn.session; model.open(tab: .ai); return
+        case .agentsDone, .limit, .request: model.open(tab: .ai); return
         case .event: model.open(tab: .calendar); return
         case .timerDone: model.open(tab: .timer); return
         case .notification(let bundleID, _, _, _), .call(_, let bundleID): NotificationWatcher.open(bundleID: bundleID)
@@ -605,8 +648,8 @@ struct DropTurns: View {
                 HStack(spacing: 11) {
                     Monogram(project: turn.project, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(turn.project).font(.system(size: 13.5, weight: .bold)).lineLimit(1)
-                        Text(turn.message.isEmpty ? L("ход завершён") : turn.message).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        Text(turn.name).font(.system(size: 13.5, weight: .bold)).lineLimit(1)
+                        Text(turn.text).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     if let fact = turn.summary.first {
@@ -710,7 +753,7 @@ struct DropRequest: View {
                     Button("Отклонить") { agents.answer(request.id, with: .deny) }.buttonStyle(.pill(.deny, small: true))
                 }
                 Spacer(minLength: 0)
-                TerminalButton { agents.answer(request.id, with: nil) }
+                TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
             }
             .frame(height: 28)
             .disabled(!armed)
@@ -795,7 +838,7 @@ struct DropRequest: View {
             Button(count > 1 ? L("Ответить на \(count) вопроса") : L("Ответить")) { model.open(tab: .ai) }
                 .buttonStyle(.pill(.primary, small: true))
             Spacer(minLength: 0)
-            TerminalButton { agents.answer(request.id, with: nil) }
+            TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
         }
     }
 
@@ -828,7 +871,7 @@ struct DropRequest: View {
                         .help("План не помещается здесь целиком: откроется во вкладке «Агенты»")
                 }
                 Spacer(minLength: 0)
-                TerminalButton { agents.answer(request.id, with: nil) }
+                TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
             }
             .frame(height: 28)
             .disabled(!armed)

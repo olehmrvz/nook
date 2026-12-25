@@ -32,19 +32,20 @@ extension RequestHeader where Trailing == EmptyView {
     }
 }
 
-/// "In terminal": leave the request to the agent's own dialog.
+/// "In terminal" ("In T3 Code"): leave the request to the agent's own dialog.
 struct TerminalButton: View {
+    var inT3Code = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text("В терминале")
+                Text(inT3Code ? L("В T3 Code") : L("В терминале"))
                 Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
             }
             .font(.system(size: 12))
         }
         .buttonStyle(.icon).foregroundStyle(.white.opacity(0.7))
-        .help("Ответить в терминале, как обычно")
+        .help(inT3Code ? L("Ответить в T3 Code, как обычно") : L("Ответить в терминале, как обычно"))
     }
 }
 
@@ -103,12 +104,12 @@ struct QuestionCard: View {
                             .buttonStyle(.pill(.primary, small: true))
                             .disabled(picked.isEmpty && custom.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    TerminalButton { agents.answer(request.id, with: nil) }
+                    TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
                 }
             } else {
                 // A shape Nook does not know: let the terminal handle it.
                 Text("Nook не смог прочитать этот вопрос.").font(.system(size: 12)).foregroundStyle(muted)
-                TerminalButton { agents.answer(request.id, with: nil) }
+                TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
             }
         }
         .requestCard()
@@ -223,7 +224,7 @@ struct PlanCard: View {
                         .help("Одобрить и разрешить агенту править файлы без подтверждений до конца сессии")
                     Button("Доработать…") { revising = true }.buttonStyle(.pill(.ghost, small: true))
                     Spacer(minLength: 0)
-                    TerminalButton { agents.answer(request.id, with: nil) }
+                    TerminalButton(inT3Code: request.inT3Code) { agents.answer(request.id, with: nil) }
                 }
                 .disabled(!armed)
                 .opacity(armed ? 1 : 0.55)

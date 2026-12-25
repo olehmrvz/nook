@@ -32,12 +32,14 @@ The same notch replaces a handful of small utilities. It is one free app, and ev
 
 ## Features
 
-### Agents — Claude Code and Codex
+### Agents — Claude Code, Codex and T3 Code
 
 <p align="center"><img src="docs/images/done.jpg" alt="An agent finished: a drop grows out of the notch" width="820"></p>
 
 - **Always in sight.** The closed notch shows your project's letter under a blinking cursor. It stays lit while an
   agent waits for you.
+- **What it is doing right now.** Click an agent to see its current step, its last words, every subagent with a step,
+  model and time of its own, the commands it left in the background and its plan.
 - **Permission requests.** The request drops out of the notch with the exact command. Allow, Always, Deny, or answer
   in the terminal. An agent cannot approve its own request.
 - **Questions and plans.** Pick one of the agent's options, or approve its plan, in one click.
@@ -47,6 +49,8 @@ The same notch replaces a handful of small utilities. It is one free app, and ev
   code and tables, next to what you asked and how long it took; a question the agent ends with stands out. One click
   brings back its terminal tab.
 - **Reply from the notch.** Your text goes straight into the agent's herdr or tmux pane.
+- **T3 Code.** Its threads appear by themselves, whichever agent works in them. A question shows its options, and one
+  click opens the thread in T3 Code. Nook only reads T3 Code's database on your Mac.
 - **Limits and cost.** Claude (5 hours and week) and Codex limits with reset times, plus today's tokens and cost at
   API prices, read from local transcripts.
 - **Process watch.** A warning when something an agent left running loads the Mac for minutes, with a button to end it.
@@ -110,7 +114,7 @@ The same notch replaces a handful of small utilities. It is one free app, and ev
 2. Open Nook and hover the notch.
 
 Claude Code and Codex connect by themselves on first launch; restart agents that were already running. Codex may ask
-once whether to trust Nook's hooks — allow it. Settings: ⚙︎ in the panel or the menu bar icon.
+once whether to trust Nook's hooks — allow it. T3 Code needs no setup. Settings: ⚙︎ in the panel or the menu bar icon.
 
 Requires an Apple Silicon Mac with macOS 14 or later. On a Mac without a notch, Nook draws a small pill at the top.
 Nook checks for updates every 6 hours and offers a new version in the notch; it installs when you click Install.

@@ -112,10 +112,15 @@ enum Flash: Equatable {
     }
 }
 
-/// A finished agent turn for the "done" island.
+/// An agent's turn for its island: finished, broken off, or stopped at a question.
 struct AgentTurn: Equatable {
+    enum State { case done, waiting, failed }
+
+    let state: State
     let provider: String
     let session: String
+    /// The thread's title in T3 Code.
+    let title: String?
     let project: String
     let message: String
     let duration: TimeInterval?
@@ -222,11 +227,14 @@ final class NotchModel: ObservableObject {
     @Published private(set) var island: Island?
     /// The session whose reply field is open in the Agents tab.
     @Published var replyTo: String?
+    /// The session the Agents tab tells everything about; nil: all of them.
+    @Published var agentFocus: String?
 
     let nowPlaying = NowPlaying()
     let clipboard = ClipboardStore()
     let shelf = Shelf()
     let agents = AgentHub()
+    let t3 = T3Code()
     let battery = Battery()
     let limits = Limits()
     let usage = Usage()
@@ -312,7 +320,7 @@ final class NotchModel: ObservableObject {
         if cuely.isPresenting { return .prompter }
         if timer.isRunning || timer.isPaused { return .timer }
         if downloads.active != nil { return .download }
-        if agents.indicator == .working { return .agents }
+        if agents.indicator != nil { return .agents }
         if nowPlaying.isPlaying { return .music }
         return nil
     }
@@ -442,6 +450,8 @@ final class NotchModel: ObservableObject {
                 guard let self, !self.resting, !self.gaming else { return }
                 // A new request is more urgent than the limits details, on whichever tab they were opened.
                 self.showLimits = false
+                // An answer half typed stays: the tile of the one who asks turns yellow beside it.
+                if self.replyTo == nil { self.agentFocus = nil }
                 // The panel is open: the request is in its Agents tab. Closed: it drops out of the notch.
                 if self.expanded { self.select(.ai) } else { self.presentRequest() }
             },
@@ -449,6 +459,23 @@ final class NotchModel: ObservableObject {
         )
 
         agents.$permissions.receive(on: DispatchQueue.main).sink { [weak self] list in self?.permissionsChanged(list) }
+            .store(in: &bag)
+
+        agents.onAnswered = { [weak self] session in self?.withdrawQuestion(of: session) }
+        agents.onThread = { [weak self] in self?.t3.poll() }
+        t3.isQuiet = { [weak self] in self.map { $0.resting || $0.gaming } ?? true }
+        t3.isWatched = { [weak self] in self.map { $0.expanded && ($0.tab == .ai || $0.tab == .home) } ?? false }
+        t3.heard = { [weak self] in self?.agents.heardThreads ?? [:] }
+        t3.onReading = { [weak self] snapshot, found, begun in
+            guard let self else { return }
+            self.agents.apply(snapshot, found, read: begun, live: self.t3.state == .reading)
+        }
+        t3.onOff = { [weak self] in self?.agents.forgetThreads() }
+        t3.poll()
+        // Fresh at once when the panel opens, the screens wake or a game ends; in between it reads less often.
+        $expanded.removeDuplicates().dropFirst().filter { $0 }
+            .merge(with: $resting.removeDuplicates().dropFirst().filter { !$0 }, $gaming.removeDuplicates().dropFirst().filter { !$0 })
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.t3.poll() }
             .store(in: &bag)
 
         // Re-render the collapsed notch when any live source changes.
@@ -675,6 +702,7 @@ final class NotchModel: ObservableObject {
         guard expanded else { return }
         showPower = false
         showLimits = false
+        (agentFocus, replyTo) = (nil, nil)
         let wasSticky = sticky
         sticky = false
         holdOpen = false
@@ -701,9 +729,15 @@ final class NotchModel: ObservableObject {
 
     /// Opens the Agents tab with the reply field of this session, ready to type.
     func startReply(to session: String) {
-        replyTo = session
+        (replyTo, agentFocus) = (session, session)
         open(tab: .ai)
         focusPanel()
+    }
+
+    /// Closes the reply field. A request of another session did not take its place: now it shows.
+    func endReply() {
+        if agents.permissions.contains(where: { $0.sessionKey != agentFocus }) { agentFocus = nil }
+        replyTo = nil
     }
 
     /// Opens a tab and keeps it open until Esc or a click outside.
@@ -1027,14 +1061,24 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    /// The question got its answer in T3 Code: a drop about it would send you to nothing.
+    private func withdrawQuestion(of session: String) {
+        let old = { (kind: Island.Kind) in
+            if case .agentDone(let turn) = kind { return turn.state == .waiting && turn.session == session }
+            return false
+        }
+        islandQueue.removeAll { old($0.kind) }
+        if let shown = island, old(shown.kind) { dismissIsland() }
+    }
+
     func present(_ new: Island) {
         if focusQuiet, case .notification = new.kind { return }
-        // While the screens rest only finished turns wait for the wake: a message or a call from hours ago is stale.
+        // While the screens rest only news of agents waits for the wake: a message or a call from hours ago is stale.
         if resting { guard case .agentDone = new.kind else { return } }
         // Agents that finish within seconds of each other share one drop instead of queueing.
-        if case .agentDone(let turn) = new.kind {
+        if case .agentDone(let turn) = new.kind, turn.state == .done {
             var turns: [AgentTurn]?
-            if case .agentDone(let shown)? = island?.kind, shown.session != turn.session { turns = [shown, turn] }
+            if case .agentDone(let shown)? = island?.kind, shown.state == .done, shown.session != turn.session { turns = [shown, turn] }
             // Three at most fit; a fourth waits for its own drop.
             if case .agentsDone(let shown)? = island?.kind, shown.count < 3, !shown.contains(where: { $0.session == turn.session }) {
                 turns = shown + [turn]

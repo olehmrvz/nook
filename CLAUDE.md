@@ -33,12 +33,16 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
   `screencapture -l<window id>` (it is a normal window, not the notch panel).
   `mirror` turns the camera on (first time: a macOS camera prompt) — do not open it in routine checks.
   Also `--timer <min>|stop|pomodoro|focus`, `--prompt`, `--answer allow|always|deny|terminal`.
-  `--show launcher:<text>` shows search results without taking the keyboard, on the notch's display. A panel opened by a flag closes on
+  `--show launcher:<text>` shows search results without taking the keyboard, on the notch's display; `--show ai:<text>`
+  the Agents tab on the session with `<text>` in its name. A panel opened by a flag closes on
   any click outside it: when the user is busy (a game, typing), captures show it collapsed — do not retry, wait.
   `--dictate` is refused from this agent on purpose (like `--answer`); test the engine with a scratch CLI
   (docs/DEVELOPMENT.md → Dictation), the key and paste only with the user.
 - Screenshots: the built-in display is 1800 pt wide, notch centred at x = 900:
-  `screencapture -x -R 490,0,820,330 out.png`.
+  `screencapture -x -R 490,0,820,330 out.png`. "could not create image" = the display sleeps: `caffeinate -u -t 2` first.
+- Settings for one run, without touching the user's: quit Nook, then
+  `open /Applications/Nook.app --args -headerHidden '()' -AppleLanguages '(en)' -t3Folder <folder>` (made-up threads:
+  docs/DEVELOPMENT.md → T3 Code). A normal start drops them.
 - Animations are too fast to capture: `defaults write dev.nook.app slowMotion -float 10`, restart Nook,
   capture frames, then `defaults delete dev.nook.app slowMotion`.
 - Agent hooks: feed events by piping JSON into `~/Library/Application Support/Nook/agent-hook.sh <Event>`.
@@ -63,8 +67,14 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
 - Never `scaleEffect` (or a `.scale` transition) a view that contains a ScrollView: AppKit shifts the scroll
   view by half the shrink and keeps that offset, so a list longer than its room opens with its first row cut.
   Use opacity, blur or offset instead.
+- A vertical ScrollView is as wide as its content: one line of `.fixedSize()` texts that is too long pushes the whole
+  panel past its edges. Give such a line `ViewThatFits` (as in `ReplyCard`) or let one text shrink.
 - Panel header: tabs only left of the camera, one capsule right of it (docs/DEVELOPMENT.md → Header). A button beside
   the capsule slid under the notch; the user reported it as a bug.
+- `~/.t3/userdata` is the user's live T3 Code: open its database read-only, never write, never read `secrets`. Print
+  counts and field names only, never thread texts or titles (this repository is public).
+- `range(of:options: .regularExpression)` compiles the pattern on every call: over 22 000 commands 8.4 s against 0.9 s
+  with ready `NSRegularExpression` objects (`AgentHub.checkRules`).
 - The agent (Claude Code auto mode) may not edit `~/.claude/settings.json`, LaunchAgents or the keychain;
   ask the user to run `Nook --install-hooks`, the menu item, or `make-cert.sh` with `!`.
 - Now Playing: MediaRemote answers nothing to Nook itself (macOS 15.4+). The bridge in `Sources/MediaRemote`

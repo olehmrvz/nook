@@ -11,6 +11,8 @@ struct ReplyCard: View {
     /// Height of the folded answer: four lines when the card is alone, three when several turns are done. With the
     /// header, your prompt and a question it leaves the next row of the feed in sight.
     var folded: CGFloat = 66
+    /// Whose answer: said already when the feed tells about one session.
+    var named = true
     var onReply: (() -> Void)?
     @State private var expanded = false
     /// The answer's full height, measured; it folds only when that is clearly more than `folded`.
@@ -28,6 +30,9 @@ struct ReplyCard: View {
             if let prompt = session.prompt, !prompt.isEmpty {
                 (Text(L("Вы: ")).foregroundStyle(faint) + Text(prompt).foregroundStyle(muted))
                     .font(.system(size: 11.5)).lineLimit(1).truncationMode(.tail)
+            }
+            if let failure = session.failure {
+                Text(failure).font(.system(size: 12)).foregroundStyle(Tone.deny).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
             if !reply.blocks.isEmpty {
                 ReplyText(blocks: reply.blocks)
@@ -61,7 +66,8 @@ struct ReplyCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tone.attention.opacity(0.07))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Tone.attention.opacity(0.45))))
-                    .help("Агент спрашивает: ответьте здесь или в его терминале")
+                    .help(session.thread == nil ? L("Агент спрашивает: ответьте здесь или в его терминале")
+                                                : L("Агент спрашивает: ответьте в T3 Code"))
             }
             // Unfolded, the header's button may have scrolled away: one more at the end.
             if long && expanded {
@@ -77,41 +83,27 @@ struct ReplyCard: View {
             }
         }
         .padding(.leading, 10).padding(.trailing, 8).padding(.vertical, 9)
-        .background(shape.fill(Color.white.opacity(0.04)).overlay(shape.strokeBorder(Tone.done.opacity(0.22))))
+        .background(shape.fill(Color.white.opacity(0.04)).overlay(shape.strokeBorder((session.failure == nil ? Tone.done : Tone.deny).opacity(0.22))))
         .onChange(of: session.reply) { expanded = false }
         .contextMenu {
             Button(L("Скопировать ответ"), action: copy).disabled(text.isEmpty)
-            Button(session.terminal?["HERDR_TAB_ID"] != nil ? L("Открыть вкладку herdr") : L("Открыть терминал")) {
-                AgentHub.focus(pid: session.pid, terminal: session.terminal)
-            }
+            Button(session.openTitle) { session.open() }
         }
     }
 
-    /// Project, "готово за 12 мин", what the turn did; unfold, copy and reply on the right. A click opens the terminal.
+    /// Project, "готово за 12 мин", what the turn did; unfold, copy and reply on the right. A click opens the terminal
+    /// or the thread.
     private func header(long: Bool) -> some View {
-        HStack(spacing: 9) {
-            HStack(spacing: 9) {
-                Monogram(project: session.project, size: 18, lit: false)
-                Text(session.project).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(finished)
-                }
-                .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Tone.done).fixedSize()
-                ForEach(AgentHub.facts(session), id: \.self) { fact in
-                    HStack(spacing: 3) {
-                        Image(systemName: fact.symbol).font(.system(size: 9, weight: .bold))
-                        Text(fact.text)
-                    }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(fact.good == true ? Tone.done : (fact.good == false ? Tone.deny : muted))
-                    .fixedSize()
-                }
-                Spacer(minLength: 8)
+        let facts = AgentHub.facts(session)
+        return HStack(spacing: 9) {
+            // As many facts as there is room for: a line that is too wide pushes the whole panel past its edges.
+            ViewThatFits(in: .horizontal) {
+                ForEach(0...facts.count, id: \.self) { dropped in headline(Array(facts.dropLast(dropped))) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { AgentHub.focus(pid: session.pid, terminal: session.terminal) }
-            .help(L("Нажмите — откроется терминал агента"))
+            .onTapGesture { session.open() }
+            .help(session.thread == nil ? L("Нажмите — откроется терминал агента") : L("Нажмите — откроется тред в T3 Code"))
             if long {
                 Button(action: toggle) {
                     HStack(spacing: 4) {
@@ -136,8 +128,32 @@ struct ReplyCard: View {
         }
     }
 
+    private func headline(_ facts: [AgentHub.TurnFact]) -> some View {
+        HStack(spacing: 9) {
+            if named {
+                Monogram(project: session.project, size: 18, lit: false)
+                Text(session.title ?? session.project).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }
+            HStack(spacing: 4) {
+                Image(systemName: session.failure == nil ? "checkmark" : "exclamationmark.triangle.fill").font(.system(size: 10, weight: .bold))
+                Text(finished)
+            }
+            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(session.failure == nil ? Tone.done : Tone.deny).fixedSize()
+            ForEach(facts, id: \.self) { fact in
+                HStack(spacing: 3) {
+                    Image(systemName: fact.symbol).font(.system(size: 9, weight: .bold))
+                    Text(fact.text)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(fact.good == true ? Tone.done : (fact.good == false ? Tone.deny : muted))
+                .fixedSize()
+            }
+        }
+    }
+
     /// "готово за 12 мин"; just "готово" when the length is unknown or a few seconds.
     private var finished: String {
+        if session.failure != nil { return L("ошибка") }
         guard let took = session.took, took >= 5 else { return L("готово") }
         return L("готово за \(Format.span(took))")
     }

@@ -20,7 +20,7 @@ extension AgentHub {
     /// One row of the feed. Edits of one file in a session add up in one row; a push joins the commit before it.
     struct Change: Identifiable, Equatable {
         let id = UUID()
-        let session: String
+        var session: String
         let project: String
         var outcome: Outcome
         /// The branch a later push sent this commit to.
@@ -211,9 +211,9 @@ extension AgentHub {
         ["doesn't want to proceed", "was rejected", "denied", "interrupted by user"].contains { output.localizedCaseInsensitiveContains($0) }
     }
 
-    /// "npm test", "swift test --filter Foo": the command's first line, short.
+    /// "npm test", "swift test --filter Foo": what the command does, short.
     static func shortCommand(_ command: String) -> String {
-        let line = command.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let line = commandLine(command)
         return line.count > 48 ? String(line.prefix(48)) + "…" : line
     }
 }

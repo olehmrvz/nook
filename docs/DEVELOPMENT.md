@@ -72,9 +72,10 @@ Without either each rebuild is ad-hoc signed and macOS may ask again.
 ## Command line
 
 `Nook --show home|clipboard|shelf|ai|notes|mirror|calendar|timer|cuely|power|limits|close` opens a tab of the running
-app (`power` opens Home with the battery card, `limits` the Agents tab with the limits details); `Nook --show settings[:pane]` opens the Settings window
-(panes: general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, agents, privacy, updates,
-thanks).
+app (`power` opens Home with the battery card, `limits` the Agents tab with the limits details, `ai:<text>` the Agents
+tab on the session whose name, else whose project, contains `<text>`); `Nook --show settings[:pane]` opens the Settings
+window (panes: general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, agents, privacy,
+updates, thanks).
 `Nook --show launcher` opens the search with the keyboard in it; `Nook --show launcher:<text>` shows the results for
 `<text>` without taking the keyboard (for checks: typing keeps going to the app in front).
 `Nook --dictate [start|stop|cancel|toggle]` drives dictation; it is refused from processes an agent started
@@ -127,6 +128,24 @@ Timer values are checked: more than 0 and at most 24 h.
   reader (headings, lists, code, tables, quotes; inline marks by `AttributedString`), folded to 4 lines (3 when
   several turns are done) and unfolded by a click; a last paragraph ending in «?» is pulled out under the answer with
   the yellow edge. Test it with a fake session: `UserPromptSubmit` then `Stop` with `last_assistant_message`.
+- **What an agent does** (`Sources/AgentWork.swift`, drawn by `Sources/AgentThreads.swift`): the same pieces for hooks and
+  for T3 Code: `Step` (one tool call in words), `Helper` (a subagent or a delegated task), `Background` (a command or a
+  watcher left running), `Plan`. Events from inside a subagent carry `agent_id`: they update their helper, never the main
+  agent's step; `agent-<id>.meta.json` beside the subagent's transcript names the call that started it. A turn whose
+  agents still work is `holding`, not done: `Stop` lists them in `background_tasks`, a `<task-notification>` prompt wakes
+  the main agent. In a terminal 15 minutes of silence end the wait, without a drop.
+- **T3 Code** (`Sources/T3Code.swift`): threads come from `~/.t3/userdata/statev2.sqlite`, opened read-only and never
+  written. It is read only while the server named in `server-runtime.json` runs, and only when `PRAGMA data_version`
+  changed: every 1.2 s while the panel shows agents, 3 s with live threads, 5 s otherwise, 20 s while the screens rest or
+  a game is on; 15 s between looks for a closed T3 Code. One reading is one short transaction. The format is T3 Code's
+  own: after a failed query the reader rests for a minute, Settings → Agents say so, and the hooks go on alone.
+  A thread is the session `t3:<thread id>`; hooks join it by `T3CODE_THREAD_ID` (the agent's parent process must be that
+  server: a `claude -p` below it inherits the variable) or by the agent's own session id. Hooks stay first (`Step.now`,
+  `AgentHub.joined`), the database adds title, model, subagents, background commands and agents without hooks; each result
+  is told once, by the one or the other (`Told`). Questions are answered in T3 Code: Nook shows the choices and opens
+  `t3code://threads/<environment>/<thread>`.
+  Try made-up threads with a copy of the database format in another folder (`statev2.sqlite`, `server-runtime.json` with
+  the pid of a running process): `open /Applications/Nook.app --args -t3Folder <folder>`; a normal start drops it.
 - **Sleep in games** (`Sources/GameWatch.swift`): when the app in front fills the notch's display, Nook hides the
   notch (`NotchModel.hidden`, opacity 0, loops paused), stops hover polling and holds drops back until it leaves;
   hotkeys and `--show` still open the panel, the volume and brightness keys still flash. Settings → General →

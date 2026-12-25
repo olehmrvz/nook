@@ -20,7 +20,7 @@ enum NookMain {
             exit(result.ok ? 0 : 1)
         }
         // Scripting for Raycast / Shortcuts:
-        //   --show <tab|settings[:pane]|close>   --timer <minutes|stop|pomodoro|focus>   --prompt (start Cuely)
+        //   --show <tab|ai:<session>|settings[:pane]|close>   --timer <minutes|stop|pomodoro|focus>   --prompt (start Cuely)
         //   --dictate [start|stop|cancel|toggle]
         let args = CommandLine.arguments
         func value(after flag: String) -> String? {
@@ -45,7 +45,7 @@ enum NookMain {
         if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--") }) {
             // A typo must not start a second Nook: two copies would overwrite each other's files.
             print("Nook: unknown option \(unknown)")
-            print("Usage: Nook --show <tab|power|settings[:pane]|close> | --timer <min|stop|pomodoro|focus> | --prompt | --dictate [start|stop|cancel|toggle] | --answer <allow|always|deny|terminal> | --install-hooks")
+            print("Usage: Nook --show <tab|ai:<session>|power|settings[:pane]|close> | --timer <min|stop|pomodoro|focus> | --prompt | --dictate [start|stop|cancel|toggle] | --answer <allow|always|deny|terminal> | --install-hooks")
             exit(2)
         }
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.nook.app")
@@ -129,6 +129,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if name == "focus" { model.startFocusMode(); return }
         if name == "power" { model.open(tab: .home); model.showPower = true; return }
         if name == "limits" { model.open(tab: .ai); model.showLimits = true; return }
+        // `ai:<text>`: everything about the session whose name, else whose project has these words.
+        if name.hasPrefix("ai:") {
+            let words = name.dropFirst("ai:".count).lowercased()
+            model.open(tab: .ai)
+            model.showLimits = false
+            let has = { (text: String) in !words.isEmpty && text.lowercased().contains(words) }
+            let sessions = model.agents.sessions
+            model.agentFocus = (sessions.first { has($0.name) } ?? sessions.first { has($0.project) })?.id
+            return
+        }
         if name == "timer-stop" { model.timer.reset(); return }
         model.open(tab: Tab(rawValue: name) ?? .home)
     }

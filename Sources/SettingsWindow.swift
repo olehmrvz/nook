@@ -81,7 +81,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: L("Что показывает вырез, когда панель закрыта")
         case .notifications: L("Что появляется из выреза: уведомления, громкость, нагрузка")
         case .dictation: L("Голос в текст по правому ⌥, без интернета")
-        case .agents: L("Claude Code и Codex: статус, запросы и лимиты")
+        case .agents: L("Claude Code, Codex и T3 Code: статус, запросы и лимиты")
         case .privacy: L("Разрешения macOS, приватность и данные Nook")
         case .updates: L("Новые версии Nook")
         case .thanks: L("Поддержать автора")
@@ -416,7 +416,7 @@ struct SettingsView: View {
                 case .notifications, .notch: NotificationsPane(state: state)
                 case .dictation: DictationPane(state: state, dictation: state.model.dictation)
                 // Only this pane follows the agents: they change on every tool call.
-                case .agents: AgentsPane(state: state, agents: state.model.agents)
+                case .agents: AgentsPane(state: state, agents: state.model.agents, t3: state.model.t3)
                 case .privacy: PrivacyPane(state: state)
                 case .updates: UpdatesPane(state: state)
                 case .thanks: ThanksPane()
@@ -1168,6 +1168,7 @@ struct SoundPicker: View {
 struct AgentsPane: View {
     @ObservedObject var state: SettingsState
     @ObservedObject var agents: AgentHub
+    @ObservedObject var t3: T3Code
 
     var body: some View {
         SettingsPage(pane: .agents) {
@@ -1179,6 +1180,19 @@ struct AgentsPane: View {
                     }
                 }
                 if let note = state.agentsNote { SettingsLine { NoteText(note: note) } }
+                SettingsRow("T3 Code", subtitle: "Треды, сабагенты и вопросы. Nook только читает базу T3 Code на этом Mac") {
+                    HStack(spacing: 10) {
+                        switch t3.state {
+                        case .off: EmptyView()
+                        case .missing: Text(L("Не установлен")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        case .stopped: Text(L("T3 Code закрыт")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        case .unreadable, .reading:
+                            StatusText(ok: t3.state == .reading, yes: L("Подключён"), no: L("База не читается, работают хуки"))
+                        }
+                        Toggle("", isOn: state.bind({ Settings.t3Code }, { Settings.t3Code = $0; t3.poll() }))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
             }
             SettingsGroup("Сессии") {
                 SettingsToggle("Звук, когда агент закончил", isOn: state.bind({ Settings.agentDoneSound }, { Settings.agentDoneSound = $0 }))
