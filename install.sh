@@ -76,5 +76,7 @@ for _ in $(seq 50); do pgrep -x Nook >/dev/null || break; sleep 0.1; done
 rm -rf "$APP_DIR" "$OLD_APP"
 mkdir -p "$(dirname "$APP_DIR")"
 ditto "$STAGE" "$APP_DIR"
-open "$APP_DIR"
+# `open` hands the variables of this shell to Nook, and Nook hands its own to `claude -p`. Without them it starts as
+# after a login; an agent that installs Nook would otherwise leave its session and token in it.
+env -i /usr/bin/open "$APP_DIR"
 echo "Installed: $APP_DIR (1.$BUILD_NUMBER, ${SIGNER:-ad-hoc})"

@@ -41,8 +41,9 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
 - Screenshots: the built-in display is 1800 pt wide, notch centred at x = 900:
   `screencapture -x -R 490,0,820,330 out.png`. "could not create image" = the display sleeps: `caffeinate -u -t 2` first.
 - Settings for one run, without touching the user's: quit Nook, then
-  `open /Applications/Nook.app --args -headerHidden '()' -AppleLanguages '(en)' -t3Folder <folder>` (made-up threads:
-  docs/DEVELOPMENT.md → T3 Code). A normal start drops them.
+  `env -i open /Applications/Nook.app --args -headerHidden '()' -AppleLanguages '(en)' -t3Folder <folder>` (made-up
+  threads: docs/DEVELOPMENT.md → T3 Code). A normal start drops them. Never plain `open`: it hands Nook this session's
+  variables with its token, and Nook hands them on to every `claude -p`.
 - Animations are too fast to capture: `defaults write dev.nook.app slowMotion -float 10`, restart Nook,
   capture frames, then `defaults delete dev.nook.app slowMotion`.
 - Agent hooks: feed events by piping JSON into `~/Library/Application Support/Nook/agent-hook.sh <Event>`.
