@@ -15,7 +15,7 @@ extension Island {
         switch kind {
         case .airpods, .download: return hovered ? .news : .flash
         case .notice(_, _, _, let ok) where ok: return hovered ? .news : .flash
-        case .request, .hog: return .ask
+        case .request, .hog, .translation: return .ask
         default: return .news
         }
     }
@@ -38,6 +38,7 @@ extension Island {
         case .notice(_, _, _, let ok): return ok ? Tone.done : Tone.deny
         case .request: return Tone.attention
         case .update: return Tone.info
+        case .translation: return Tone.meeting
         }
     }
 }
@@ -96,6 +97,8 @@ extension NotchModel {
             return (540, open + requestBody(agents.permissions.first { $0.id == id }), 30, Self.dropEar)
         case .hog:
             return (540, open + 26 + Spacing.gap + 34 + Spacing.gap + 28, 30, Self.dropEar)
+        case .translation:
+            return (DropTranslation.dropWidth, open + selectedText.height + Spacing.gap + 28, 30, Self.dropEar)
         case .call, .timerDone:
             return (480, open + 40, 26, Self.dropEar)
         default:
@@ -301,6 +304,9 @@ struct DropView: View {
         case .update:
             Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(Tone.info)
             Text("Обновление")
+        case .translation:
+            Image(systemName: "character.bubble.fill").font(.system(size: 12)).foregroundStyle(Tone.meeting)
+            Text(model.selectedText.direction ?? L("Перевод")).minimumScaleFactor(0.75)
         }
     }
 
@@ -365,6 +371,8 @@ struct DropView: View {
             }
         case .update(let version):
             Text("1.\(version)").font(.rounded(13, .heavy)).foregroundStyle(Tone.info)
+        case .translation:
+            if model.selectedText.busy { Spinner(color: Tone.meeting) }
         default:
             EmptyView()
         }
@@ -378,6 +386,7 @@ struct DropView: View {
         case .request(let id):
             if let r = agents.permissions.first(where: { $0.id == id }) { DropRequest(model: model, agents: agents, request: r) }
         case .hog(let hog, let agent): hogBody(hog, agent: agent)
+        case .translation: DropTranslation(model: model, selected: model.selectedText)
         default:
             VStack(alignment: .leading, spacing: Spacing.gap) {
                 // An agent's message goes on past its first line, in the same place: it is not repeated.
@@ -632,6 +641,8 @@ struct DropView: View {
             model.dismissIsland()
             if let settings { model.onOpenSettings?(settings) }
             return
+        // It is read with the pointer on it: «Копировать», the cross and Esc close it.
+        case .translation: return
         // «Вернуть» is a button of its own: a click on the drop must not pull the headphones from the other device.
         case .airpods, .airpodsAway, .hog, .notice, .update: break
         }

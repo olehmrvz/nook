@@ -1590,7 +1590,7 @@
 
 /* Spoken translation: Settings → Translation and the notch */
 "Перевод" = "Translation";
-"Говорите на своём языке, вставится готовый текст на другом" = "Speak your language, finished text goes in another";
+"Диктуйте или выделите текст и получите его на другом языке" = "Dictate or select text and get it in another language";
 "Языки" = "Languages";
 "Нажмите сочетание, скажите и нажмите его ещё раз или ↩. Или держите его, пока говорите. Esc отменяет." = "Press the shortcut, speak, then press it again or ↩. Or hold it while you speak. Esc cancels.";
 "Добавить язык" = "Add Language";
@@ -1599,10 +1599,10 @@
 "Модель речи не скачана" = "Speech model not downloaded";
 "Речь распознаёт та же модель, что и в диктовке" = "The dictation model recognizes the speech";
 "Диктовка…" = "Dictation…";
-"Без него готовый текст придётся вставлять самому: ⌘V" = "Without it you paste the finished text yourself: ⌘V";
+"Без него Nook не вставит готовый текст и не прочтёт выделенный" = "Without it Nook can’t paste the finished text or read a selected one";
 "Кто переводит" = "Who translates";
 "Переводит" = "Provider";
-"Голос остаётся на этом Mac, в Claude уходит только текст. Говорить можно на европейских языках, с моделью «Живая» — и на многих других." = "Your voice stays on this Mac; only the text goes to Claude. You can speak European languages, and many others with the Live model.";
+"Голос остаётся на этом Mac, в Claude уходит текст. Говорить можно на европейских языках, с моделью «Живая» — и на многих других." = "Your voice stays on this Mac; the text goes to Claude. You can speak European languages, and many others with the Live model.";
 "Haiku быстрее, но чаще ошибается. Opus точнее, но медленнее" = "Haiku is faster but makes more mistakes. Opus is more accurate but slower";
 "Перевод: %@" = "Translation: %@";
 "Настройки Nook → Перевод" = "Nook Settings → Translation";
@@ -1611,3 +1611,13 @@
 "Claude не ответил вовремя" = "Claude didn’t answer in time";
 "Claude не перевёл текст" = "Claude didn’t translate it";
 "Перевожу" = "Translating";
+
+/* Selected text translated by a shortcut: Settings → Translation and the drop */
+"Выделенный текст" = "Selected text";
+"Выделите текст в любой программе и нажмите сочетание: перевод появится в вырезе. Нажмите ещё раз или Esc, чтобы закрыть его." = "Select text in any app and press the shortcut: the translation appears in the notch. Press it again or Esc to close it.";
+"Мой язык" = "My language";
+"На него переводится текст на любом другом языке" = "Text in any other language is translated into it";
+"Второй язык" = "Second language";
+"На него переводится текст на моём языке" = "Text in my language is translated into it";
+"Слишком длинный текст" = "The text is too long";
+"Ещё раз" = "Try Again";

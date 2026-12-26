@@ -351,11 +351,17 @@ final class Dictation: ObservableObject {
         guard languageDown == nil else { return }
         languageDown = (code, Date())
         if isRecording(.language(code)) { return finish() }
-        // ⌥ alone may be the dictation key: this press was not meant for it, whether it has started one or not yet.
-        chord = true
-        holdWork?.cancel()
+        shortcutPressed()
         if isRecording(.modifier) { cancel() }
         begin(.language(code))
+    }
+
+    /// Another shortcut of Nook's. ⌥ alone may be the dictation key: this press was not meant for it, whether holding it has
+    /// started a recording or not yet.
+    func shortcutPressed() {
+        chord = true
+        holdWork?.cancel()
+        if Settings.dictationMode == .hold && isRecording(.modifier) { cancel() }
     }
 
     private func languageReleased(_ code: String) {
@@ -449,7 +455,7 @@ final class Dictation: ObservableObject {
         let live = model == .nemotron ? loadedStream() : nil
         self.trigger = trigger
         phase = .recording
-        if let language { translator.prepare(language) }
+        if let language { translator.prepare(Translator.instruction(language)) }
         startedAt = Date()
         duck(true)
         installKeys()

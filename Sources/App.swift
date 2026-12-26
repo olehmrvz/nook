@@ -20,8 +20,8 @@ enum NookMain {
             exit(result.ok ? 0 : 1)
         }
         // Scripting for Raycast / Shortcuts:
-        //   --show <tab|ai:<session>|settings[:pane]|close>   --timer <minutes|stop|pomodoro|focus>   --prompt (start Cuely)
-        //   --dictate [start|stop|cancel|toggle]
+        //   --show <tab|ai:<session>|translate:<text>|settings[:pane]|close>   --timer <minutes|stop|pomodoro|focus>
+        //   --prompt (start Cuely)   --dictate [start|stop|cancel|toggle]
         let args = CommandLine.arguments
         func value(after flag: String) -> String? {
             guard let i = args.firstIndex(of: flag) else { return nil }
@@ -45,7 +45,7 @@ enum NookMain {
         if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--") }) {
             // A typo must not start a second Nook: two copies would overwrite each other's files.
             print("Nook: unknown option \(unknown)")
-            print("Usage: Nook --show <tab|ai:<session>|power|settings[:pane]|close> | --timer <min|stop|pomodoro|focus> | --prompt | --dictate [start|stop|cancel|toggle] | --answer <allow|always|deny|terminal> | --install-hooks")
+            print("Usage: Nook --show <tab|ai:<session>|translate:<text>|power|settings[:pane]|close> | --timer <min|stop|pomodoro|focus> | --prompt | --dictate [start|stop|cancel|toggle] | --answer <allow|always|deny|terminal> | --install-hooks")
             exit(2)
         }
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.nook.app")
@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.model.toggleClipboardFromHotkey()
         }
         applyLauncherHotKey()
+        applySelectionHotKey()
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -113,6 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if name == "launcher" || name.hasPrefix("launcher:") {
             let query = String(name.dropFirst("launcher:".count))
             model.toggleLauncherFromHotkey(query: query, focus: query.isEmpty, followPointer: query.isEmpty)
+            return
+        }
+        if name.hasPrefix("translate:") {
+            model.showTranslation(of: String(name.dropFirst("translate:".count)), followPointer: false)
             return
         }
         if name == "settings" || name.hasPrefix("settings:") {
@@ -226,6 +231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shortcut = Settings.launcherShortcut
         return HotKey.register(id: 2, keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
             self?.model.toggleLauncherFromHotkey()
+        }
+    }
+
+    /// The shortcut that translates the selected text; false when another app holds that combination.
+    @discardableResult
+    func applySelectionHotKey(paused: Bool = false) -> Bool {
+        HotKey.unregister(id: 4)
+        guard let shortcut = Settings.selectionShortcut, !paused else { return true }
+        return HotKey.register(id: 4, keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
+            self?.model.translateSelection()
         }
     }
 

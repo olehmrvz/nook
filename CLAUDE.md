@@ -34,7 +34,8 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
   `mirror` turns the camera on (first time: a macOS camera prompt) — do not open it in routine checks.
   Also `--timer <min>|stop|pomodoro|focus`, `--prompt`, `--answer allow|always|deny|terminal`.
   `--show launcher:<text>` shows search results without taking the keyboard, on the notch's display; `--show ai:<text>`
-  the Agents tab on the session with `<text>` in its name. A panel opened by a flag closes on
+  the Agents tab on the session with `<text>` in its name; `--show translate:<text>` the drop with its translation (a real
+  request through the user's subscription). A panel opened by a flag closes on
   any click outside it: when the user is busy (a game, typing), captures show it collapsed — do not retry, wait.
   `--dictate` is refused from this agent on purpose (like `--answer`); test the engine with a scratch CLI
   (docs/DEVELOPMENT.md → Dictation), the key and paste only with the user.

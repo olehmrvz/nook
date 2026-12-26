@@ -157,6 +157,8 @@ struct Island: Identifiable, Equatable {
         case agentsDone([AgentTurn])
         /// A newer Nook is downloaded and checked: install it now or later.
         case update(version: Int)
+        /// The selected text in another language (`SelectedText`).
+        case translation
     }
     let id = UUID()
     let created = Date()
@@ -224,7 +226,15 @@ final class NotchModel: ObservableObject {
     @Published private(set) var gaming = false
     /// Frame of the screen the notch lives on, set when the panel is placed (not looked up 30 times a second).
     var screenFrame = NSScreen.screens.first?.frame ?? .zero
-    @Published private(set) var island: Island?
+    @Published private(set) var island: Island? {
+        didSet {
+            let shown = island?.kind == .translation
+            guard shown != (oldValue?.kind == .translation) else { return }
+            // Esc closes a translation: the app in front keeps the keyboard, so it takes a hotkey.
+            HotKey.unregister(id: 5)
+            if shown { HotKey.register(id: 5, keyCode: UInt32(kVK_Escape), modifiers: 0) { [weak self] in self?.dismissIsland() } }
+        }
+    }
     /// The session whose reply field is open in the Agents tab.
     @Published var replyTo: String?
     /// The session the Agents tab tells everything about; nil: all of them.
@@ -261,6 +271,7 @@ final class NotchModel: ObservableObject {
     let launcher = Launcher()
     let snippets = Snippets()
     let assistant = Assistant()
+    let selectedText = SelectedText()
     /// Opens the Settings window (the gear in the panel; a pane, or the last one), set by the app delegate.
     var onOpenSettings: ((SettingsPane?) -> Void)?
 
@@ -280,7 +291,7 @@ final class NotchModel: ObservableObject {
     /// of the typing (Return included) to the app in front.
     private var editing: Bool { panel?.isKeyWindow == true && panel?.firstResponder is NSText }
     private var previousApp: NSRunningApplication?
-    /// The panel is on another display for the search; it goes back when it closes.
+    /// The panel is on another display for the search or a translation; it goes back when they close.
     private var awayScreen = false
     private var hoverStart: Date?
     private var leaveStart: Date?
@@ -427,6 +438,14 @@ final class NotchModel: ObservableObject {
             self?.present(Island(kind: .dictation(title: title, detail: detail, settings: settings), seconds: 4))
         }
         dictation.start()
+        // The drop would cover what dictation says beside the camera.
+        dictation.$phase.removeDuplicates().filter { $0 != .idle }.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.endTranslation() }
+            .store(in: &bag)
+        selectedText.onFinish = { [weak self] in
+            guard let self, self.island?.kind == .translation else { return }
+            self.scheduleIslandDismiss(after: self.selectedText.readingTime)
+        }
         snippets.clipboardHistory = { [weak self] in self?.clipboard.items.compactMap(\.text) ?? [] }
         snippets.start()
         launcher.snippets = { [weak self] in self?.snippets.all ?? [] }
@@ -481,7 +500,7 @@ final class NotchModel: ObservableObject {
         // Re-render the collapsed notch when any live source changes.
         for source in [nowPlaying.objectWillChange, agents.objectWillChange, timer.objectWillChange,
                        downloads.objectWillChange, cuely.objectWillChange, keyboardLock.objectWillChange,
-                       dictation.objectWillChange, assistant.objectWillChange] {
+                       dictation.objectWillChange, assistant.objectWillChange, selectedText.objectWillChange] {
             source.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.objectWillChange.send() }
                 .store(in: &bag)
         }
@@ -547,7 +566,10 @@ final class NotchModel: ObservableObject {
             // Opened by a key, it stays until closed; anything else goes out of the way.
             if !sticky { collapse() }
             if let current = island, !expanded {
-                if case .request = current.kind {} else { islandQueue.insert(current, at: 0) }
+                switch current.kind {
+                case .request, .translation: break
+                default: islandQueue.insert(current, at: 0)
+                }
                 dismissIsland(showNext: false)
             }
         } else if !agents.permissions.isEmpty {
@@ -717,14 +739,28 @@ final class NotchModel: ObservableObject {
             }
             panel.resignKey()
         }
-        if !islandQueue.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.showNextIsland() }
+        afterClosing()
+    }
+
+    /// Once the panel or a drop has closed: back to the notch's own display, then the next drop.
+    private func afterClosing(showNext: Bool = true) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            // A translation that waits behind a request comes back where it was.
+            if self.awayScreen, !self.expanded, self.island == nil, !self.islandQueue.contains(where: { $0.kind == .translation }) {
+                self.awayScreen = false
+                self.panel?.reposition()
+            }
+            if showNext { self.showNextIsland() }
         }
-        if awayScreen {
-            // Back to the notch's own display once the panel has closed there.
-            awayScreen = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if !self.expanded { self.panel?.reposition() } }
-        }
+    }
+
+    /// To the display you work on, like Spotlight: the one with the pointer.
+    private func moveToPointer() {
+        let pointer = NSEvent.mouseLocation, home = NotchGeometry.screen
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? home
+        guard awayScreen || screen != home else { return }
+        awayScreen = screen != home
+        panel?.reposition(on: screen)
     }
 
     /// Opens the Agents tab with the reply field of this session, ready to type.
@@ -840,15 +876,7 @@ final class NotchModel: ObservableObject {
         if expanded && sticky && tab == .launcher && query.isEmpty { collapse(); return }
         // Also when the panel is already open by hover: Esc and pasting go back to the app you are in.
         if !sticky { previousApp = NSWorkspace.shared.frontmostApplication }
-        if !expanded && followPointer {
-            // The display you work on, like Spotlight: the one with the pointer.
-            let pointer = NSEvent.mouseLocation
-            if let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
-               screen != NotchGeometry.screen {
-                panel?.reposition(on: screen)
-                awayScreen = true
-            }
-        }
+        if !expanded && followPointer { moveToPointer() }
         sticky = true
         launcher.prepare()
         launcher.query = query
@@ -894,6 +922,58 @@ final class NotchModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The shortcut from Settings → Translation: the text selected in the app in front, in the other of two languages.
+    func translateSelection() {
+        dictation.shortcutPressed()
+        // A recording goes on; the prompter covers drops.
+        guard dictation.phase == .idle, !cuely.isPresenting, !resting else { NSSound.beep(); return }
+        let wait = expanded ? 0.15 : 0
+        collapse()
+        if let missing = Translator.missing ?? (AXIsProcessTrusted() ? nil : L("Нужен Универсальный доступ")) {
+            return showAtOnce(Island(kind: .dictation(title: missing, detail: L("Настройки Nook → Перевод"), settings: .translation), seconds: 4))
+        }
+        selectedText.prepare()
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { Selection.read { self.showTranslation(of: $0) } }
+    }
+
+    /// The drop with the translation. The same text again, or none, closes it.
+    /// `followPointer: false` keeps the notch's display (a preview from `--show translate:<text>`).
+    func showTranslation(of selection: String?, followPointer: Bool = true) {
+        // Pictures inside a selected text arrive as this character.
+        let text = (selection ?? "").replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = island?.kind == .translation
+        if shown && (text.isEmpty || text == selectedText.source) { return dismissIsland() }
+        guard !text.isEmpty, text.count <= SelectedText.longest else {
+            selectedText.cancel()
+            let title = text.isEmpty ? L("Выделите текст") : L("Слишком длинный текст")
+            return showAtOnce(Island(kind: .notice(symbol: "text.cursor", title: title, detail: L("Перевод"), ok: false), seconds: 3),
+                              followPointer: followPointer)
+        }
+        selectedText.translate(text)
+        if !shown { showAtOnce(Island(kind: .translation), followPointer: followPointer) }
+    }
+
+    /// What the shortcut brings comes ahead of other drops, also over an app in full screen, and where you work.
+    private func showAtOnce(_ new: Island, followPointer: Bool = true) {
+        collapse()
+        islandQueue.removeAll { $0.kind == .translation }
+        if let current = island {
+            switch current.kind {
+            case .translation, .notice, .dictation: break   // an answer to something you did: you have seen it
+            default: islandQueue.insert(current, at: 0)
+            }
+        }
+        if followPointer { moveToPointer() }
+        place(new)
+    }
+
+    /// On screen or waiting behind a request.
+    private func endTranslation() {
+        selectedText.cancel()
+        islandQueue.removeAll { $0.kind == .translation }
+        if island?.kind == .translation { dismissIsland() }
     }
 
     /// The search panel with the assistant's answer.
@@ -1104,17 +1184,22 @@ final class NotchModel: ObservableObject {
 
     private func showIsland(_ new: Island) {
         guard !resting, !gaming else { islandQueue.insert(new, at: 0); return }   // shown when the screens wake
+        place(new)
+    }
+
+    private func place(_ new: Island) {
         island = new
         startTicks()
-        scheduleIslandDismiss(after: new.seconds)
+        scheduleIslandDismiss(after: new.kind == .translation ? selectedText.readingTime : new.seconds)
     }
 
     private func scheduleIslandDismiss(after seconds: Double) {
         islandWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            // Keep it while the pointer rests on it.
-            if self.islandHovered { self.scheduleIslandDismiss(after: 1) } else { self.dismissIsland() }
+            // Keep it while the pointer rests on it, and a translation until it is there.
+            let busy = self.island?.kind == .translation && self.selectedText.busy
+            if self.islandHovered || busy { self.scheduleIslandDismiss(after: 1) } else { self.dismissIsland() }
         }
         islandWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
@@ -1122,8 +1207,9 @@ final class NotchModel: ObservableObject {
 
     func dismissIsland(showNext: Bool = true) {
         islandWork?.cancel()
+        if island?.kind == .translation { selectedText.cancel() }
         island = nil
-        if showNext { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.showNextIsland() } }
+        afterClosing(showNext: showNext)
     }
 
     private func showNextIsland() {

@@ -77,11 +77,16 @@ The same notch replaces a handful of small utilities. It is one free app, and ev
 
 ### Dictation
 
-- Hold right ⌥, speak, let go: the text appears where the cursor is.
+- Hold right ⌥, speak, let go: the text appears where the cursor is. Notifications wait until you have finished.
+- Speech recognition runs on your Mac (NVIDIA Parakeet, 25 European languages). Audio is never saved or sent.
+
+### Translation
+
 - **Speak one language, write another:** give a language its own shortcut, press it and speak yours. A finished message
-  goes in, without the "um" and "no, wait". 41 languages to write in, through Claude.
-- Speech recognition runs on your Mac (NVIDIA Parakeet, 25 European languages). Audio is never saved or sent;
-  for a translation Claude gets only the recognized text.
+  goes in, without the "um" and "no, wait".
+- **Translate what you selected:** one shortcut in any app, and the translation appears in the notch, ready to copy.
+  A text in a foreign language comes out in yours, a text in yours in your second one.
+- 41 languages, through Claude. It gets the recognized or the selected text, never the audio.
 
 ### Windows and snippets
 
@@ -128,7 +133,7 @@ macOS asks for a permission the first time you use a feature that needs it.
 
 | Permission | What for |
 |---|---|
-| Accessibility | snippets, windows, menu items in the search, AI on the selected text, pasting dictated text, keyboard lock, volume and brightness |
+| Accessibility | snippets, windows, menu items in the search, AI on the selected text and its translation, pasting dictated text, keyboard lock, volume and brightness |
 | Microphone | dictation, the teleprompter |
 | Speech Recognition | the teleprompter follows your voice |
 | Full Disk Access | notification islands (Nook reads the Notification Center database) |

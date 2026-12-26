@@ -122,7 +122,7 @@ final class ClipboardStore: ObservableObject {
 
     private func poll() {
         let pb = NSPasteboard.general
-        guard pb.changeCount != changeCount else { return }
+        guard pb.changeCount != changeCount, !Selection.reading else { return }
         changeCount = pb.changeCount
         guard changeCount != ownChange else { return }
         let types = Set((pb.types ?? []).map(\.rawValue))

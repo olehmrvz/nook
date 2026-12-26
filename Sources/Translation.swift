@@ -19,13 +19,14 @@ struct Translation: Identifiable, Equatable {
     /// In the language itself: "Українська".
     static func ownName(_ code: String) -> String { name(code, in: code) }
 
-    /// Beside the camera there is no room for the country or the script: "Português (Brasil)" → "Português".
-    static func shortName(_ code: String) -> String {
-        ownName(code).prefix { $0 != "(" }.trimmingCharacters(in: .whitespaces)
-    }
-
     /// In the language Nook is shown in: «Украинский».
     static func title(_ code: String) -> String { name(code, in: Language.shown.rawValue) }
+
+    /// Beside the camera there is no room for the country or the script: "Português (Brasil)" → "Português".
+    static func shortName(_ code: String) -> String { short(ownName(code)) }
+    static func shortTitle(_ code: String) -> String { short(title(code)) }
+
+    private static func short(_ name: String) -> String { name.prefix { $0 != "(" }.trimmingCharacters(in: .whitespaces) }
 
     static func name(_ code: String, in language: String) -> String {
         (Locale(identifier: language).localizedString(forIdentifier: code) ?? code).capitalizedFirst
@@ -72,14 +73,17 @@ extension Settings {
     }
 }
 
-/// Turns recognized speech into a finished message in another language. Only the spoken text goes to Claude.
-/// One text at a time, on the main thread.
+/// Has Claude put a text into another language: recognized speech (`Dictation`) or a text selected on the screen
+/// (`SelectedText`). One text at a time, on the main thread.
 final class Translator {
     private var run: ClaudeCodeRun?
     private var request: Task<Void, Never>?
     private var late: DispatchWorkItem?
-    /// Set while an answer is awaited.
+    /// Both are set while an answer is awaited.
+    private var append: ((String) -> Void)?
     private var done: ((Result<String, Error>) -> Void)?
+    /// Grows with every text and every stop: a piece of an earlier answer still on its way is dropped.
+    private var current = 0
 
     /// What has to be set up first; nil when a translation can run.
     static var missing: String? {
@@ -87,24 +91,38 @@ final class Translator {
         return Assistant.claudeBinary == nil ? L("Claude Code не найден") : nil
     }
 
-    /// While the person speaks: Claude Code starts and waits for the text (saves about 0.3 s).
-    func prepare(_ code: String) {
+    /// While the text is still being spoken or read: Claude Code starts and waits for it (saves about 0.3 s).
+    func prepare(_ instruction: String) {
         cancel()
-        if Settings.translationProvider == .claudeCode { startClaudeCode(code) }
+        if Settings.translationProvider == .claudeCode { startClaudeCode(instruction) }
     }
 
-    func translate(_ text: String, into code: String, done: @escaping (Result<String, Error>) -> Void) {
+    /// Speech becomes a finished message.
+    func translate(_ speech: String, into code: String, done: @escaping (Result<String, Error>) -> Void) {
+        ask("<speech>\n\(speech)\n</speech>", Self.instruction(code)) { result in
+            done(result.flatMap { answer in Self.message(answer).map(Result.success) ?? .failure(Self.untranslated) })
+        }
+    }
+
+    static var untranslated: Error { Assistant.Failure(message: L("Claude не перевёл текст")) }
+
+    /// `append` gets the answer piece by piece as it is written, `done` all of it.
+    func ask(_ text: String, _ instruction: String, append: ((String) -> Void)? = nil,
+             done: @escaping (Result<String, Error>) -> Void) {
+        self.append = append
         self.done = done
-        let speech = "<speech>\n\(text)\n</speech>"
         if Settings.translationProvider == .claudeCode {
             // The prepared one may have ended while it waited.
-            if run == nil { startClaudeCode(code) }
-            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": speech]]
+            if run == nil { startClaudeCode(instruction) }
+            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": text]]
             run?.send(((try? JSONSerialization.data(withJSONObject: message)) ?? Data()) + Data("\n".utf8))
         } else {
+            current += 1
+            let asked = current
             request = Task { @MainActor [weak self] in
-                let result = await Assistant.askAPI(speech, model: Settings.translationModel,
-                                                    system: Self.instruction(code), effort: "low")
+                let result = await Assistant.askAPI(text, model: Settings.translationModel, system: instruction, effort: "low") { piece in
+                    DispatchQueue.main.async { if let self, self.current == asked { self.append?(piece) } }
+                }
                 if !Task.isCancelled { self?.finish(result) }
             }
         }
@@ -118,6 +136,8 @@ final class Translator {
     }
 
     func cancel() {
+        current += 1
+        append = nil
         done = nil
         late?.cancel()
         run?.stop()
@@ -126,11 +146,11 @@ final class Translator {
         request = nil
     }
 
-    private func startClaudeCode(_ code: String) {
+    private func startClaudeCode(_ instruction: String) {
         // No setting sources and no MCP servers: the person's own CLAUDE.md, hooks and connectors stay out of it.
         run = ClaudeCodeRun(["--setting-sources", "", "--strict-mcp-config", "--input-format", "stream-json",
-                             "--system-prompt", Self.instruction(code), "--model", Settings.translationModel,
-                             "--effort", "low"]) { [weak self] result in
+                             "--system-prompt", instruction, "--model", Settings.translationModel, "--effort", "low"],
+                            append: { [weak self] in self?.append?($0) }) { [weak self] result in
             self?.run = nil
             self?.finish(result)
         }
@@ -138,11 +158,10 @@ final class Translator {
 
     private func finish(_ result: Result<String, Error>) {
         guard let done else { return }
+        append = nil
         self.done = nil
         late?.cancel()
-        done(result.flatMap { answer in
-            Self.message(answer).map(Result.success) ?? .failure(Assistant.Failure(message: L("Claude не перевёл текст")))
-        })
+        done(result)
     }
 
     /// What stands in the last pair of <message> tags. Now and then the model adds a remark after them, or corrects itself
@@ -153,7 +172,8 @@ final class Translator {
         return answer[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Its sentences answer faults that were measured (docs/DEVELOPMENT.md → Spoken translation): change it only with numbers.
+    /// For speech. Its sentences answer faults that were measured (docs/DEVELOPMENT.md → Spoken translation): change it only
+    /// with numbers.
     static func instruction(_ code: String) -> String {
         let language = Translation.name(code, in: "en")
         return """

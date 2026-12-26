@@ -75,10 +75,12 @@ Without either each rebuild is ad-hoc signed and macOS may ask again.
 `Nook --show home|clipboard|shelf|ai|notes|mirror|calendar|timer|cuely|power|limits|close` opens a tab of the running
 app (`power` opens Home with the battery card, `limits` the Agents tab with the limits details, `ai:<text>` the Agents
 tab on the session whose name, else whose project, contains `<text>`); `Nook --show settings[:pane]` opens the Settings
-window (panes: general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, agents, privacy,
-updates, thanks).
+window (panes: general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, translation, agents,
+privacy, updates, thanks).
 `Nook --show launcher` opens the search with the keyboard in it; `Nook --show launcher:<text>` shows the results for
 `<text>` without taking the keyboard (for checks: typing keeps going to the app in front).
+`Nook --show translate:<text>` translates `<text>` as if it had been selected (a real request to Claude), on the notch's
+display.
 `Nook --dictate [start|stop|cancel|toggle]` drives dictation; it is refused from processes an agent started
 (they would hear the person and get the text typed into their own terminal), like `--answer`.
 `Nook --timer 25|stop|pomodoro` and `Nook --prompt` (start Cuely) for Raycast / Shortcuts.
@@ -149,8 +151,8 @@ Timer values are checked: more than 0 and at most 24 h.
   the pid of a running process): `open /Applications/Nook.app --args -t3Folder <folder>`; a normal start drops it.
 - **Sleep in games** (`Sources/GameWatch.swift`): when the app in front fills the notch's display, Nook hides the
   notch (`NotchModel.hidden`, opacity 0, loops paused), stops hover polling and holds drops back until it leaves;
-  hotkeys and `--show` still open the panel, the volume and brightness keys still flash. Settings → General →
-  Засыпать: «В играх» (default; `LSApplicationCategoryType` `public.app-category.*games` as Game Mode needs, or a
+  hotkeys and `--show` still open the panel, the translation of a selection still drops, the volume and brightness keys
+  still flash. Settings → General → Засыпать: «В играх» (default; `LSApplicationCategoryType` `public.app-category.*games` as Game Mode needs, or a
   known cloud app such as GeForce NOW `com.nvidia.gfnpc.mall`; a window from under the menu bar down counts), «В
   любой программе на весь экран» (a window over the whole display, or `AXFullScreen` on the focused window: a native
   full-screen window on a notch display starts below the menu bar, whose window stays listed as the black band beside
@@ -258,6 +260,10 @@ Timer values are checked: more than 0 and at most 24 h.
   - `--setting-sources ""` and `--strict-mcp-config` have to stay. Without the first, the person's own
     `~/.claude/CLAUDE.md` goes along with every phrase (6,300 tokens instead of 630). Without the second, a waiting
     process loads their MCP servers (110,000 tokens).
+    Even so the CLI (2.1.352) puts a block of its own into every request, and no option removes it: the working folder,
+    the platform, the shell, the macOS version, the date, the model and the e-mail address of the account. It goes to
+    Anthropic only, under that account. It can bend a name towards the spelling in that address, hence the sentence about
+    names in the prompt for selected texts.
   - The answer stands in `<message>` tags, and the last pair counts: now and then the model adds a remark after them, or
     corrects itself and writes the message again. An answer without the tags is a failure, so a remark never goes in as the
     person's own words. All 1,854 measured answers had them.
@@ -271,6 +277,25 @@ Timer values are checked: more than 0 and at most 24 h.
   - To try the whole path without the app, copy all of `Sources/*.swift`, take `@main` out of `App.swift`, add a file with
     your own `@main` and feed it `say` speech. `say -v` falls back to an English voice without a word when it does not
     know the name ("Mónica", "Eddy (Spanish …)"): listen to the file before you blame the recognition.
+- **Translating a selection:** `Sources/SelectedText.swift`, Settings → Translation → Selected text. One shortcut (hot key
+  id 4, none until the person records one) translates the text selected in any app; the drop under the camera shows it,
+  with a copy button. A text in the person's own language (`selectionHome`) comes out in the second one
+  (`selectionOther`), any other text in their own. Claude sees which language it is and names both in the answer
+  (`<translation from="de" to="ru">`), so there is nothing to choose; the pills in the drop ask for another language.
+  - The way: `NotchModel.translateSelection` → `Selection.read` (Accessibility, else a borrowed ⌘C) →
+    `showTranslation(of:)` → `SelectedText.translate` → `Translator.ask`, with the provider, the model and the options of
+    the spoken translation. `claude -p` starts while the selection is read, and the answer is drawn as it arrives: with
+    Sonnet 5.5 the first words after 1.1 s, a short text complete after 1.4 s, a page after 4–4.5 s.
+  - The borrowed ⌘C waits up to a second until the keys of the shortcut are up: with ⌥ still held the app would get ⌥⌘C.
+    `Selection.reading` is set until the old clipboard is back: the history looks away, a second press does nothing.
+  - The person asked for it, so the drop goes ahead of the others, also over a game or an app in full screen
+    (`showAtOnce`), on the display with the pointer. During a dictation, while the prompter presents and while the screens
+    rest the shortcut only beeps. A dictation that starts closes the drop.
+  - It stays 12 s and 1 s more for every 12 characters, 90 s at most, and never goes while the pointer is on it or Claude
+    still writes. The shortcut again (with the same text or none selected), Esc (hot key id 5, only while the drop is
+    shown), the cross and copying close it.
+  - The prompt (`SelectedText.instruction`) was measured on 55 texts in both directions, 76 single words and expressions,
+    and 6 texts in 4 picked languages: `docs/exec-plans/active/selection-translation.md`. Measure again after any change.
 - **Streaming dictation engine (not in the UI yet):** `Sources/Nemotron.swift`, NVIDIA Nemotron 3.5 ASR Streaming 0.6B
   in FluidInference's Core ML build (`multilingual/1120ms`, 615 MB, pinned like Parakeet; installed to
   `Models/nemotron-3.5-1120ms` by `ModelDownload(manifest: NemotronModel.manifest)`). `NemotronStream`: `begin(language:)`

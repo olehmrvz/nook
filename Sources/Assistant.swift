@@ -402,7 +402,17 @@ final class ClaudeCodeRun {
 
 /// The selected text of the app in front: Accessibility first, then a borrowed ⌘C (the clipboard comes back).
 enum Selection {
-    static func read(_ done: @escaping (String?) -> Void) {
+    /// One at a time: a second ⌘C would take the clipboard Nook gives back for the selected text. The clipboard history looks
+    /// away meanwhile (`ClipboardStore.poll`).
+    private(set) static var reading = false
+
+    static func read(_ answer: @escaping (String?) -> Void) {
+        guard !reading else { return }
+        reading = true
+        let done: (String?) -> Void = { text in
+            reading = false
+            answer(text)
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let system = AXUIElementCreateSystemWide()
             AXUIElementSetMessagingTimeout(system, 0.3)
@@ -415,8 +425,16 @@ enum Selection {
                     return DispatchQueue.main.async { done(text) }
                 }
             }
-            DispatchQueue.main.async { copySelection(done) }
+            DispatchQueue.main.async { afterModifiers { copySelection(done) } }
         }
+    }
+
+    /// The keys of the shortcut that asked may still be down, and ⌘C with ⌥ or ⇧ held is another command: waits for them to
+    /// come up, a second at most.
+    private static func afterModifiers(_ waited: Double = 0, _ then: @escaping () -> Void) {
+        let down = CGEventSource.flagsState(.hidSystemState).intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift])
+        if down.isEmpty || waited >= 1 { return then() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { afterModifiers(waited + 0.02, then) }
     }
 
     /// ⌘C into a clipboard Nook gives back afterwards; accepted only if the clipboard really changed.

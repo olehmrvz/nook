@@ -191,6 +191,7 @@ struct RootView: View {
         .animation(Motion.smooth, value: model.hidden)
         .animation(spring, value: mode)
         .animation(Motion.smooth, value: model.dictationTextHeight)
+        .animation(Motion.smooth, value: model.selectedText.height)
         .animation(Motion.smooth, value: model.islandHovered)
         .animation(Motion.morph, value: model.island?.id)
         .animation(.spring(response: 0.38, dampingFraction: 0.9), value: model.hasLiveActivity)
