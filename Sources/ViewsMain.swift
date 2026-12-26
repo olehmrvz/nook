@@ -593,6 +593,8 @@ struct PrompterView: View {
     let notch: CGSize
     @FocusState private var focused: Bool
     @State private var hover = false
+    /// Where the current line stands: near the camera.
+    private let reading = UnitPoint(x: 0.5, y: 0.25)
 
     var body: some View {
         VStack(spacing: 4) {
@@ -613,8 +615,10 @@ struct PrompterView: View {
                     }
                 }
                 .onChange(of: cuely.currentLine) { _, line in
-                    withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: 0.25)) }
+                    withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(line, anchor: reading) }
                 }
+                // An agent's request opened the panel over the text: it comes back at its line, not at the beginning.
+                .onAppear { if cuely.currentLine > 0 { proxy.scrollTo(cuely.currentLine, anchor: reading) } }
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                                              .init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
                                      startPoint: .top, endPoint: .bottom))
