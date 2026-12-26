@@ -8,9 +8,9 @@ Active plan and open items: `docs/exec-plans/active/nook-notch-app.md`.
 ## Branches and remote
 
 - `main` — stable, what is installed day to day. `develop` — ongoing work; merge to `main` when verified.
-- Remote `olehmrvz/nook` is private. Git auth is repo-local (`credential.helper` calls
-  `gh auth token --user olehmrvz`), because the active `gh` account is `liva7300` for other projects.
-  Never switch the global `gh` account for this repo.
+- Remote `olehmrvz/nook` is public. Git auth is repo-local (`credential.helper` calls
+  `gh auth token --user olehmrvz`), because another `gh` account may be active for other projects.
+  Never switch the global `gh` account for this repo; never name other accounts or projects in this repository.
 
 ## Build and run
 
