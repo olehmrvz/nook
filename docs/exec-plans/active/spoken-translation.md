@@ -1,7 +1,7 @@
 # Speak one language, write another
 
 Started 2026-12-26 on `main`, on top of v82 (32e5dba).
-State: done; the user tried it, liked it and asked for the release on 2026-12-26.
+State: done; released as v85 (Nook 1.85, commit 0ef15b6) on 2026-12-26, after the user had tried it and approved it.
 
 ## Goal
 
@@ -124,6 +124,9 @@ minutes takes up to 12 s. The limit is 20 s plus 1 s for every 50 characters.
   without them.
 - The whole path with a real voice, key and microphone, by the user on 2026-12-26: two translations, 0.92 and 1.46 s for
   Claude, both pasted; plain dictation works beside them (`dictation-debug.log`, which holds no texts).
+- Published v85, downloaded without signing in: the sums match the notes, signature and notarization are valid for the app
+  and the image, both hold the same app, no file holds a path of the Mac it was built on, and it satisfies the
+  requirement that an installed copy checks before it offers the update.
 
 ## Not checked
 
