@@ -18,8 +18,11 @@ from Blouncher's documentation and behaviour, none of its source files was opene
 - Carbon refuses a combination only when the same process already has it (−9878). One that another app or macOS holds
   registers without an error and cannot be detected. Of macOS's own shortcuts only Esc uses ⌥ alone.
 - What `claude -p` adds to one phrase (CLI 2.1.352): with `--setting-sources project` 6,304 tokens, among them the person's
-  own `~/.claude/CLAUDE.md`; with `--setting-sources ""` 633 and nothing personal. A process that waits for its input
-  without `--strict-mcp-config` loads the MCP servers: 109,750 tokens.
+  own `~/.claude/CLAUDE.md`; with `--setting-sources ""` 633, without that file. Corrected later the same day: they do
+  hold something personal. The CLI adds a block of its own that no option removes: the working folder (with the account
+  name in its path), the platform, the shell, the macOS version, the date, the model and the e-mail address of the
+  account. It goes to Anthropic only, under that account. A process that waits for its input without
+  `--strict-mcp-config` loads the MCP servers: 109,750 tokens.
 - Time until the text is complete, one short phrase at a time (cold → started in advance): Haiku 5.5 0.76–0.87 →
   0.49–0.57 s, Sonnet 5.5 1.11–1.21 → 0.80–0.87 s, Opus 5.5 1.95–2.44 → 1.80–3.06 s. The waiting process holds 200–215 MB.
   After five minutes of waiting it still answers in 1.08 s. It ends about 1 s after Nook.
@@ -40,6 +43,9 @@ from Blouncher's documentation and behaviour, none of its source files was opene
   sides now name each other, and a combination that is given up works at once for the one that waited.
 - The dictation key ends every dictation, also one begun from the menu or the search, but never a translation: ⌥ alone is
   the dictation key, and it is let go after every ⌥ + key.
+- Changed after 1.85: a language's shortcut pressed while a recording runs turns it into a translation. It used to throw the
+  recording away and start a new one, and any other key did the same to a held dictation. Now a key drops only a recording
+  younger than two seconds (docs/DEVELOPMENT.md → Dictation).
 - Esc cancels until the text goes in, also in a plain dictation that is still being recognized.
 - No warning in the settings that ⌥ + a letter stops typing its own sign (⌥L is @ on a German keyboard): it stands in
   `docs/DEVELOPMENT.md`.

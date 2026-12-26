@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch name.dropFirst("dictate:".count) {
             case "start": model.dictation.begin()
             case "stop": model.dictation.finish()
-            case "cancel": model.dictation.cancel()
+            case "cancel": model.dictation.cancel("command")
             default: model.dictation.toggle()
             }
             return

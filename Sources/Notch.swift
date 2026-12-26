@@ -319,6 +319,10 @@ final class NotchModel: ObservableObject {
     var hidden: Bool {
         gaming && !expanded && island == nil && flash == nil && !cuely.isPresenting && dictation.phase == .idle
     }
+    /// Drops wait in the queue: the screens rest, an app has the whole screen, or the notch shows a dictation.
+    private var dropsWait: Bool { resting || gaming || dictation.phase != .idle }
+    /// A request came in, or its drop was on screen, while drops had to wait: that drop is still owed.
+    private var requestWaits = false
 
     /// What the collapsed notch shows on its sides, by priority.
     enum Live: Equatable { case dictation, ai, keyLock, permission, prompter, timer, download, agents, music }
@@ -438,9 +442,8 @@ final class NotchModel: ObservableObject {
             self?.present(Island(kind: .dictation(title: title, detail: detail, settings: settings), seconds: 4))
         }
         dictation.start()
-        // The drop would cover what dictation says beside the camera.
-        dictation.$phase.removeDuplicates().filter { $0 != .idle }.receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.endTranslation() }
+        dictation.$phase.map { $0 != .idle }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] busy in self?.setDictating(busy) }
             .store(in: &bag)
         selectedText.onFinish = { [weak self] in
             guard let self, self.island?.kind == .translation else { return }
@@ -464,16 +467,7 @@ final class NotchModel: ObservableObject {
             if !presenting { self.showNextIsland() }   // what came in meanwhile waited in the queue
         }
         agents.start(
-            onPermission: { [weak self] in
-                // Shown when the screens wake or the game ends; unanswered by then, it goes back to the terminal.
-                guard let self, !self.resting, !self.gaming else { return }
-                // A new request is more urgent than the limits details, on whichever tab they were opened.
-                self.showLimits = false
-                // An answer half typed stays: the tile of the one who asks turns yellow beside it.
-                if self.replyTo == nil { self.agentFocus = nil }
-                // The panel is open: the request is in its Agents tab. Closed: it drops out of the notch.
-                if self.expanded { self.select(.ai) } else { self.presentRequest() }
-            },
+            onPermission: { [weak self] in self?.permissionCame() },
             onDone: { [weak self] island in self?.present(island) }
         )
 
@@ -565,18 +559,37 @@ final class NotchModel: ObservableObject {
         if value {
             // Opened by a key, it stays until closed; anything else goes out of the way.
             if !sticky { collapse() }
-            if let current = island, !expanded {
-                switch current.kind {
-                case .request, .translation: break
-                default: islandQueue.insert(current, at: 0)
-                }
-                dismissIsland(showNext: false)
-            }
+            if !expanded { setIslandAside() }
         } else if !agents.permissions.isEmpty {
             presentRequest()
         } else {
             showNextIsland()   // what came in during the game
         }
+    }
+
+    /// A dictation is shown beside the camera until its text is in. A drop would cover it, and a long recording would
+    /// look gone: the one on screen steps back, and what comes in waits. In the open panel nothing moves when it ends: the
+    /// text may be on its way into a field there.
+    private func setDictating(_ value: Bool) {
+        if value {
+            endTranslation()
+            setIslandAside()
+        } else if requestWaits, !expanded, !agents.permissions.isEmpty {
+            presentRequest()
+        } else {
+            showNextIsland()
+        }
+    }
+
+    /// The drop on screen makes room and comes back later: not an answer to something you did.
+    private func setIslandAside() {
+        guard let current = island else { return }
+        switch current.kind {
+        case .request: requestWaits = true
+        case .translation, .notice, .dictation: break
+        default: islandQueue.insert(current, at: 0)
+        }
+        dismissIsland(showNext: false)
     }
 
     // MARK: Pointer polling
@@ -693,8 +706,8 @@ final class NotchModel: ObservableObject {
         // Nobody at the Mac for two minutes: close, even if opened by the hotkey. An unanswered request
         // stays (it times out on its own after about two minutes, which then lets the panel close).
         // Idle for two minutes since it opened: a panel opened by a script while the person was away
-        // must not close in the same second.
-        if !holdOpen && Date().timeIntervalSince(openedAt) > 120 && idleSeconds > 120 { collapse(); return }
+        // must not close in the same second. A long dictation touches nothing either, and may be meant for a field in here.
+        if !holdOpen && dictation.phase == .idle && Date().timeIntervalSince(openedAt) > 120 && idleSeconds > 120 { collapse(); return }
         // Typing in one of its fields (a reminder, the clipboard search): the pointer may drift away.
         if inside || sticky || holdOpen || editing || menuOpen {
             leaveStart = nil
@@ -941,6 +954,7 @@ final class NotchModel: ObservableObject {
     /// The drop with the translation. The same text again, or none, closes it.
     /// `followPointer: false` keeps the notch's display (a preview from `--show translate:<text>`).
     func showTranslation(of selection: String?, followPointer: Bool = true) {
+        guard dictation.phase == .idle else { return }   // a recording began while the selection was read
         // Pictures inside a selected text arrive as this character.
         let text = (selection ?? "").replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = island?.kind == .translation
@@ -966,7 +980,7 @@ final class NotchModel: ObservableObject {
             }
         }
         if followPointer { moveToPointer() }
-        place(new)
+        showIsland(new)
     }
 
     /// On screen or waiting behind a request.
@@ -1075,8 +1089,8 @@ final class NotchModel: ObservableObject {
     }
 
     func show(_ flash: Flash, for seconds: Double) {
-        // During a game only what a key press asked for: the volume and brightness keys.
-        if gaming {
+        // During a game or a dictation only what a key press asked for: the volume and brightness keys.
+        if gaming || dictation.phase != .idle {
             switch flash {
             case .volume, .brightness: break
             default: return
@@ -1117,9 +1131,23 @@ final class NotchModel: ObservableObject {
         caffeine.set(coffeeBeforeFocus)
     }
 
+    /// An agent asks for a permission, has a question or a plan.
+    private func permissionCame() {
+        // Shown when the screens wake, or the game or the dictation ends; unanswered by then, it goes back to the terminal.
+        requestWaits = dropsWait
+        guard !dropsWait else { return }
+        // A new request is more urgent than the limits details, on whichever tab they were opened.
+        showLimits = false
+        // An answer half typed stays: the tile of the one who asks turns yellow beside it.
+        if replyTo == nil { agentFocus = nil }
+        // The panel is open: the request is in its Agents tab. Closed: it drops out of the notch.
+        if expanded { select(.ai) } else { presentRequest() }
+    }
+
     /// The oldest pending request as a big drop, ahead of anything else on screen.
     func presentRequest() {
-        guard let first = agents.permissions.first else { return }
+        guard !dropsWait, let first = agents.permissions.first else { return }
+        requestWaits = false
         // The prompter covers drops: the request opens the panel over it, as before drops.
         if cuely.isPresenting { holdOpen = true; expand(tab: .ai); return }
         if case .request? = island?.kind { return }   // the drop on screen already shows the oldest one
@@ -1174,7 +1202,7 @@ final class NotchModel: ObservableObject {
             islandQueue.removeAll(where: \.isHeadphones)
             if island?.isHeadphones == true { dismissIsland(showNext: false) }
         }
-        if island == nil && !expanded && !cuely.isPresenting && !resting && !gaming {
+        if island == nil && !expanded && !cuely.isPresenting && !dropsWait {
             showIsland(new)
         } else if island?.kind != new.kind && !islandQueue.contains(where: { $0.kind == new.kind }) {
             islandQueue.append(new)
@@ -1183,11 +1211,6 @@ final class NotchModel: ObservableObject {
     }
 
     private func showIsland(_ new: Island) {
-        guard !resting, !gaming else { islandQueue.insert(new, at: 0); return }   // shown when the screens wake
-        place(new)
-    }
-
-    private func place(_ new: Island) {
         island = new
         startTicks()
         scheduleIslandDismiss(after: new.kind == .translation ? selectedText.readingTime : new.seconds)
@@ -1213,7 +1236,8 @@ final class NotchModel: ObservableObject {
     }
 
     private func showNextIsland() {
-        guard island == nil, !expanded, !cuely.isPresenting, !resting, !gaming else { return }
+        guard island == nil, !expanded, !cuely.isPresenting, !dropsWait else { return }
+        if requestWaits, !agents.permissions.isEmpty { presentRequest(); return }
         // A call that waited is over; other news older than ten minutes is old. Finished turns still matter.
         islandQueue.removeAll { island in
             let age = Date().timeIntervalSince(island.created)

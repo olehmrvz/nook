@@ -169,7 +169,8 @@ final class Dictation: ObservableObject {
     private let logURL = supportDir.appendingPathComponent("dictation-debug.log")
     private let lock = NSLock()
     private var samples: [Float] = []
-    private var trigger = Trigger.other
+    /// A recording can become a translation while it runs (`languagePressed`), and the notch names the language.
+    @Published private var trigger = Trigger.other
     private var target: NSRunningApplication?
     private var limit: Timer?
     private let translator = Translator()
@@ -210,7 +211,7 @@ final class Dictation: ObservableObject {
         let translations = Settings.translations
         applyLanguages(paused ? [] : translations)
         if !Settings.dictation {
-            if language == nil { cancel() }
+            if language == nil { cancel("switched off") }
             if translations.isEmpty { unload() }
         }
     }
@@ -284,11 +285,8 @@ final class Dictation: ObservableObject {
         if type == .flagsChanged, event.getIntegerValueField(.keyboardEventKeycode) == Int64(shortcut.keyCode) {
             if event.flags.rawValue & mask != 0 { pressed() } else { released() }
         } else if keyDownAt != nil {
-            // ⌥ + a letter, or another modifier with it: a shortcut, not dictation (⌥L is "@" on a German
-            // keyboard). Also after a slow start: the recording that began is dropped.
-            chord = true
-            holdWork?.cancel()
-            if Settings.dictationMode == .hold && isRecording(.modifier) { cancel() } else if phase == .idle { duck(false) }
+            shortcutPressed()
+            if phase == .idle { duck(false) }
         }
     }
 
@@ -352,16 +350,25 @@ final class Dictation: ObservableObject {
         languageDown = (code, Date())
         if isRecording(.language(code)) { return finish() }
         shortcutPressed()
-        if isRecording(.modifier) { cancel() }
-        begin(.language(code))
+        if phase == .recording, Translator.missing == nil {
+            // What was said so far is translated with the rest.
+            trigger = .language(code)
+            translator.prepare(Translator.instruction(code))
+        } else {
+            begin(.language(code))
+        }
     }
 
-    /// Another shortcut of Nook's. ⌥ alone may be the dictation key: this press was not meant for it, whether holding it has
-    /// started a recording or not yet.
+    /// Another key or modifier while the dictation key is down (⌥L is "@" on a German keyboard), or another shortcut of
+    /// Nook's: a press not meant for dictation. A recording that has just begun is dropped with it; after two seconds it is
+    /// speech, which no key throws away.
     func shortcutPressed() {
+        if Settings.dictationMode == .hold && isRecording(.modifier) {
+            guard let startedAt, Date().timeIntervalSince(startedAt) < 2 else { return }   // it ends when the key is let go
+            cancel("another key")
+        }
         chord = true
         holdWork?.cancel()
-        if Settings.dictationMode == .hold && isRecording(.modifier) { cancel() }
     }
 
     private func languageReleased(_ code: String) {
@@ -388,7 +395,7 @@ final class Dictation: ObservableObject {
             }
             let key = event.getIntegerValueField(.keyboardEventKeycode)
             if key == 53 {
-                DispatchQueue.main.async { dictation.cancel() }
+                DispatchQueue.main.async { dictation.cancel("Escape") }
             } else if key == 36 || key == 76, dictation.phase == .recording {
                 DispatchQueue.main.async { dictation.finish() }
             } else {
@@ -589,9 +596,11 @@ final class Dictation: ObservableObject {
         }
     }
 
-    /// Escape, or another key that makes it a shortcut: at any moment before the text goes in.
-    func cancel() {
+    /// At any moment before the text goes in. What was said is gone: the log says how much it was and what ended it.
+    func cancel(_ reason: String) {
         guard phase != .idle else { return }
+        note((startedAt.map { String(format: "cancelled after %.1f s: ", Date().timeIntervalSince($0)) }
+              ?? "cancelled while recognizing: ") + reason)
         if phase == .recording { endRecording() }
         // The answers still on their way belong to nobody now.
         session += 1

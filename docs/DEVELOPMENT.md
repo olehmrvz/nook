@@ -223,6 +223,13 @@ Timer values are checked: more than 0 and at most 24 h.
   recognition). A listen-only event tap watches one modifier key while dictation is on (Accessibility); held 0.25 s
   without another key → recording; an active tap swallows Return (finish) while recording and Escape (cancel) until the
   text goes in.
+  No notification, other key or other shortcut may end a recording or hide it. Another key or modifier drops one only in
+  its first two seconds (⌥L is @ on a German keyboard; `shortcutPressed`): later it is speech. The recording is shown in
+  the closed notch, so drops, agent requests and flashes wait until the text is in, and a drop on screen steps back into
+  the queue (`NotchModel.dropsWait`, `setDictating`); only the volume and brightness keys still show theirs. The text may
+  be meant for a field in the open panel: there a request does not switch the tab, everything waits until the panel
+  closes, and two idle minutes do not close it. Up to 1.85 any other key, at any moment, threw the whole recording away,
+  and a drop covered it for 4 to 30 seconds: after a minute of speech either looks like a reset.
   The microphone is an Audio Queue that records 16 kHz mono Float32 itself (`AudioInput`), opened and closed on
   `audioQueue`, never on the main thread: Core Audio can hang while it asks the hardware (AVAudioEngine's
   `inputNode` once froze the whole notch there). A watchdog gives up after 3 s: "The microphone isn't responding",
@@ -233,10 +240,11 @@ Timer values are checked: more than 0 and at most 24 h.
   never over a level the person set meanwhile. During a fade only Nook's own volume keys count as such a change: a
   level read back from AirPods can lag behind the fade, so comparing levels would stop fades by mistake.
   `~/Library/Application Support/Nook/dictation-debug.log` keeps the last ~200 lines: how long the microphone took to
-  open, length, recognition time, characters, pasted or copied (never the text). Recognition on a serial queue: Parakeet TDT 0.6B v3 in Core ML
+  open, length, recognition time, characters, pasted or copied, and for a recording that was thrown away its length and
+  what ended it (never the text). Recognition on a serial queue: Parakeet TDT 0.6B v3 in Core ML
   (Preprocessor → Encoder → Decoder/JointDecisionv3, greedy TDT, 15 s windows cut at the quietest moment, decoder
   state carried over). Text goes in by clipboard + ⌘V, marked `org.nspasteboard.TransientType`, and the previous
-  clipboard comes back 0.6 s later; without Accessibility it stays on the clipboard and a notice says so. Accessibility
+  clipboard comes back 1 s later; without Accessibility it stays on the clipboard and a notice says so. Accessibility
   reads 3 characters before the cursor for case and spacing.
   Models: `~/Library/Application Support/Nook/Models/parakeet-{ultra,redux}`, every file pinned by revision, size
   and SHA-256 (`ParakeetFile`); downloads go to `*.partial` and are renamed only when complete. To try the engine
@@ -246,8 +254,9 @@ Timer values are checked: more than 0 and at most 24 h.
 - **Spoken translation:** `Sources/Translation.swift`, Settings → Translation. Speech in any language the dictation model
   knows goes in as a finished text in the language of the shortcut. It is a dictation with another trigger
   (`Dictation.Trigger.language`): one press starts, the next one or Return ends, a press longer than 0.4 s ends when let
-  go. It ignores the dictation mode and works with dictation switched off. If the translation fails, the spoken text goes
-  to the clipboard with a notice: it never lands in the message untranslated.
+  go. Pressed while a recording runs, it turns that one into a translation, with all that was said so far. It ignores the
+  dictation mode and works with dictation switched off. If the translation fails, the spoken text goes to the clipboard
+  with a notice: it never lands in the message untranslated.
   - Shortcuts: hot key ids 10 and up. macOS refuses a combination only when Nook itself has it (−9878), and
     `SettingsState.holder(of:besides:)` names what has it. One that another app holds registers without an error, so Nook
     cannot tell. ⌥ + a key no longer types its own sign: on a German keyboard ⌥L is @ and ⌥E is €.
