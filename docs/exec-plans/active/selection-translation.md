@@ -1,8 +1,8 @@
 # Translate the selected text
 
 Started 2026-12-26 on `main`, on top of v85 (35ed985).
-State: installed locally as 1.87 on 2026-12-26, together with a fix of the dictation (docs/DEVELOPMENT.md → Dictation). The
-user approved the release the same day.
+State: released 2026-12-26 as v90 / Nook 1.90, together with a fix of the dictation (docs/DEVELOPMENT.md → Dictation) and of
+the teleprompter's line. The downloaded files were checked: signed, notarized, version 1.90, the published SHA-256.
 
 ## Goal
 
@@ -92,4 +92,4 @@ sentence into German instead of Russian. Opus 5.5 made no such mistake and took 
 - The user's own shortcut in the apps they use, Esc while the drop is shown, a real Claude API key, CLI versions other than
   2.1.352.
 
-Next: release.
+Next: the user tries the shortcut, and a dictation during which a real notification comes in; fix what they report.
