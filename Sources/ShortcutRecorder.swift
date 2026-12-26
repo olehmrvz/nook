@@ -97,6 +97,8 @@ struct ShortcutRecorder: View {
     /// What "Сбросить" goes back to; nil offers "Убрать" instead.
     let fallback: Shortcut?
     var modifierAlone = false
+    /// Records as soon as it appears: its row was just added.
+    var recordsAtOnce = false
     /// Recording starts or ends: the old shortcut is released meanwhile, so pressing it records instead of firing.
     let onRecording: (Bool) -> Void
     let onChange: (Shortcut?) -> Void
@@ -123,6 +125,7 @@ struct ShortcutRecorder: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Убрать сочетание")
             }
         }
+        .onAppear { if recordsAtOnce { start() } }
         .onDisappear { stop() }
     }
 

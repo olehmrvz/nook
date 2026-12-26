@@ -148,7 +148,7 @@ struct Island: Identifiable, Equatable {
         /// A process loads the Mac for a long time; `agent` is the project of the agent that started it.
         case hog(ProcessWatch.Hog, agent: String?)
         /// Dictation needs something (a model, the microphone) or reports a result.
-        case dictation(title: String, detail: String, settings: Bool)
+        case dictation(title: String, detail: String, settings: SettingsPane?)
         /// A short message with a symbol: a command from the search finished, and the like.
         case notice(symbol: String, title: String, detail: String, ok: Bool)
         /// An agent waits for a permission, an answer or a plan review (`AgentHub.Permission.id`).

@@ -1384,7 +1384,7 @@
 "Что появляется из выреза: уведомления, громкость, нагрузка" = "Was aus der Notch kommt: Mitteilungen, Lautstärke, Last";
 "Разрешения macOS, приватность и данные Nook" = "macOS-Berechtigungen, Datenschutz und Nook-Daten";
 "Горячие клавиши" = "Tastenkürzel";
-"Меняются в разделах «Поиск» и «Диктовка»." = "Änderbar unter „Suche“ und „Diktat“.";
+"Меняются в разделах «Поиск», «Диктовка» и «Перевод»." = "Änderbar unter „Suche“, „Diktat“ und „Übersetzung“.";
 "⌘1–⌘8 открывают вкладки. Календарь — в плитке на «Главной» или ⌘7. Одна вкладка остаётся всегда." = "⌘1–⌘8 öffnen die Tabs. Der Kalender öffnet sich über seine Kachel auf „Start“ oder mit ⌘7. Ein Tab bleibt immer.";
 "Кнопки в шапке" = "Schaltflächen oben";
 "Кто отвечает" = "Wer antwortet";
@@ -1587,3 +1587,27 @@
 "T3 Code закрыт" = "T3 Code ist geschlossen";
 "База не читается, работают хуки" = "Datenbank nicht lesbar; die Hooks arbeiten weiter";
 "T3 Code не назвал причину" = "T3 Code nennt keinen Grund";
+
+/* Spoken translation: Settings → Translation and the notch */
+"Перевод" = "Übersetzung";
+"Говорите на своём языке, вставится готовый текст на другом" = "Ihre Sprache sprechen, fertigen Text in einer anderen erhalten";
+"Языки" = "Sprachen";
+"Нажмите сочетание, скажите и нажмите его ещё раз или ↩. Или держите его, пока говорите. Esc отменяет." = "Kürzel drücken, sprechen, dann erneut oder ↩ drücken. Oder beim Sprechen gedrückt halten. Esc bricht ab.";
+"Добавить язык" = "Sprache hinzufügen";
+"Убрать язык" = "Sprache entfernen";
+"%@ уже занято: %@" = "%@ ist schon belegt: %@";
+"Модель речи не скачана" = "Sprachmodell nicht heruntergeladen";
+"Речь распознаёт та же модель, что и в диктовке" = "Die Sprache erkennt dasselbe Modell wie beim Diktat";
+"Диктовка…" = "Diktat…";
+"Без него готовый текст придётся вставлять самому: ⌘V" = "Ohne sie fügen Sie den fertigen Text selbst ein: ⌘V";
+"Кто переводит" = "Wer übersetzt";
+"Переводит" = "Anbieter";
+"Голос остаётся на этом Mac, в Claude уходит только текст. Говорить можно на европейских языках, с моделью «Живая» — и на многих других." = "Ihre Stimme bleibt auf diesem Mac, an Claude geht nur der Text. Sprechen können Sie europäische Sprachen, mit dem Modell „Live“ auch viele andere.";
+"Haiku быстрее, но чаще ошибается. Opus точнее, но медленнее" = "Haiku ist schneller, macht aber mehr Fehler. Opus ist genauer, aber langsamer";
+"Перевод: %@" = "Übersetzung: %@";
+"Настройки Nook → Перевод" = "Nook-Einstellungen → Übersetzung";
+"Перевод не получился" = "Übersetzung fehlgeschlagen";
+"Сказанное в буфере. %@" = "Gesagtes liegt in der Zwischenablage. %@";
+"Claude не ответил вовремя" = "Claude hat nicht rechtzeitig geantwortet";
+"Claude не перевёл текст" = "Claude hat den Text nicht übersetzt";
+"Перевожу" = "Übersetze";

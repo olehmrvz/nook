@@ -87,8 +87,8 @@ extension NotchModel {
         }
         let open = Spacing.under + Spacing.bottom
         switch island.kind {
-        case .agentDone(let turn):
-            return (480, open + 40 + (islandHovered || turn.urgent ? DropView.moreHeight(turn) : 0), 26, Self.dropEar)
+        case .agentDone:
+            return (480, open + 40 + dropExtra(island), 26, Self.dropEar)
         case .agentsDone(let turns):
             let n = CGFloat(turns.count)
             return (480, open + 34 * n + (n - 1) * (2 * Spacing.gap + 1), 26, Self.dropEar)
@@ -99,7 +99,17 @@ extension NotchModel {
         case .call, .timerDone:
             return (480, open + 40, 26, Self.dropEar)
         default:
-            return (460, open + 40, 26, Self.dropEar)
+            return (460, open + 40 + dropExtra(island), 26, Self.dropEar)
+        }
+    }
+
+    /// Room for the text past its first line: a dictation notice, a question or an error is shown whole at once,
+    /// the words of a finished turn unfold on hover.
+    func dropExtra(_ island: Island) -> CGFloat {
+        switch island.kind {
+        case .agentDone(let turn): islandHovered || turn.urgent ? DropView.moreHeight(turn.text, facts: !turn.summary.isEmpty) : 0
+        case .dictation(_, let detail, let settings): DropView.moreHeight(detail, width: DropView.noticeColumn(button: settings != nil))
+        default: 0
         }
     }
 
@@ -124,15 +134,23 @@ extension NotchModel {
 }
 
 struct DropView: View {
-    /// How much an agent's drop grows to show the rest of its message (up to three lines in the ~255 pt column
-    /// beside the button) and the facts row. Nothing more to show, no growth.
-    static func moreHeight(_ turn: AgentTurn) -> CGFloat {
+    /// The text column of a dictation notice: what the icon, the gaps and the button leave of its 460 pt.
+    static func noticeColumn(button: Bool) -> CGFloat {
+        let free = 460 - 2 * Spacing.edge - 40 - 2 * 13 - 4
+        guard button else { return free }
+        let label = (L("Настройки") as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
+        return free - 13 - label.width.rounded(.up) - 2 * 10
+    }
+
+    /// How much a drop grows to show the rest of its text (up to three lines; an agent has a ~255 pt column beside its
+    /// button) and an agent's facts row. Nothing more to show, no growth.
+    static func moreHeight(_ text: String, width: CGFloat = 255, facts: Bool = false) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 12.5)
         let line = NSLayoutManager().defaultLineHeight(for: font)
-        let height = (turn.text as NSString).boundingRect(with: CGSize(width: 255, height: CGFloat.greatestFiniteMagnitude),
-                                                      options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
+        let height = (text as NSString).boundingRect(with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+                                                     options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
         let lines = min(3, max(1, Int((height / line - 0.05).rounded(.up))))
-        let needed = 18 + 3 + CGFloat(lines) * line + (turn.summary.isEmpty ? 0 : 4 + 14)
+        let needed = 18 + 3 + CGFloat(lines) * line + (facts ? 4 + 14 : 0)
         return max(0, (needed - 40).rounded(.up))
     }
 
@@ -268,9 +286,10 @@ struct DropView: View {
         case .hog(let hog, _):
             Image(systemName: "cpu").font(.system(size: 12)).foregroundStyle(Tone.deny)
             Text(Self.cpuShare(hog)).foregroundStyle(Tone.deny)
-        case .dictation:
-            Image(systemName: "waveform").font(.system(size: 12)).foregroundStyle(Tone.meeting)
-            Text("Диктовка")
+        case .dictation(_, _, let settings):
+            Image(systemName: settings == .translation ? "character.bubble.fill" : "waveform")
+                .font(.system(size: 12)).foregroundStyle(Tone.meeting)
+            Text(settings == .translation ? "Перевод" : "Диктовка").minimumScaleFactor(0.8)
         case .notice(let symbol, let title, _, let ok):
             Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(ok ? Tone.done : Tone.deny)
             Text(title).foregroundStyle(.white)
@@ -363,7 +382,7 @@ struct DropView: View {
             VStack(alignment: .leading, spacing: Spacing.gap) {
                 // An agent's message goes on past its first line, in the same place: it is not repeated.
                 let turn: AgentTurn? = if case .agentDone(let turn) = island.kind { turn } else { nil }
-                let extra = turn.map { model.islandHovered || $0.urgent ? Self.moreHeight($0) : 0 } ?? 0
+                let extra = model.dropExtra(island)
                 let more = extra > 0
                 HStack(alignment: .top, spacing: 13) {
                     icon.frame(width: 40, height: 40)
@@ -408,7 +427,8 @@ struct DropView: View {
         case .event: TileIcon(symbol: "calendar", color: Tone.meeting, size: 40)
         case .command(_, _, let exit, _, _): TileIcon(symbol: exit == 0 ? "terminal.fill" : "exclamationmark.triangle.fill", color: island.tone, size: 40)
         case .limit: TileIcon(symbol: "gauge.with.dots.needle.67percent", color: island.tone, size: 40)
-        case .dictation: TileIcon(symbol: "waveform", color: Tone.meeting, size: 40)
+        case .dictation(_, _, let settings):
+            TileIcon(symbol: settings == .translation ? "character.bubble.fill" : "waveform", color: Tone.meeting, size: 40)
         case .notice(let symbol, _, _, _): TileIcon(symbol: symbol, color: island.tone, size: 40)
         case .update: Image(nsImage: NSApp.applicationIconImage).resizable()
         default: EmptyView()
@@ -501,8 +521,8 @@ struct DropView: View {
             Button("Открыть") { AgentHub.focus(pid: pid, terminal: terminal); model.dismissIsland() }.buttonStyle(.pill(.ghost, small: true))
         case .call(_, let bundleID):
             Button("Открыть") { NotificationWatcher.open(bundleID: bundleID); model.dismissIsland() }.buttonStyle(.pill(.go, small: true))
-        case .dictation(_, _, let settings) where settings:
-            Button("Настройки") { model.dismissIsland(); model.onOpenSettings?(.dictation) }.buttonStyle(.pill(.ghost, small: true))
+        case .dictation(_, _, let settings?):
+            Button("Настройки") { model.dismissIsland(); model.onOpenSettings?(settings) }.buttonStyle(.pill(.ghost, small: true))
         case .update:
             HStack(spacing: 6) {
                 Button("Позже") { model.dismissIsland() }.buttonStyle(.pill(.ghost, small: true))
@@ -610,7 +630,7 @@ struct DropView: View {
         case .command(_, _, _, let pid, let terminal): AgentHub.focus(pid: pid, terminal: terminal)
         case .dictation(_, _, let settings):
             model.dismissIsland()
-            if settings { model.onOpenSettings?(.dictation) }
+            if let settings { model.onOpenSettings?(settings) }
             return
         // «Вернуть» is a button of its own: a click on the drop must not pull the headphones from the other device.
         case .airpods, .airpodsAway, .hog, .notice, .update: break

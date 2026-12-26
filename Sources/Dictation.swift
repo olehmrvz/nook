@@ -86,8 +86,14 @@ extension Settings {
 
 /// Dictation from the notch: hold a modifier key (or tap it twice), speak, let go; the text goes into the app in
 /// front. Recognition runs on this Mac (`ParakeetEngine`); the audio is never saved or sent anywhere.
+/// A language's own shortcut does the same, and `Translator` turns the text into that language before it goes in.
 final class Dictation: ObservableObject {
+    /// `transcribing` lasts until the text is ready, translation included.
     enum Phase: Equatable { case idle, recording, transcribing }
+
+    /// What started the recording: a modifier alone (another key joining it drops the recording), a language's shortcut,
+    /// or anything else: a combination, the menu, the search.
+    private enum Trigger: Equatable { case modifier, language(String), other }
 
     enum Mode: String, CaseIterable, Identifiable {
         case hold, toggle
@@ -115,6 +121,8 @@ final class Dictation: ObservableObject {
     @Published private(set) var downloadError: String?
     /// The recorded combination is held by another app.
     @Published private(set) var shortcutTaken = false
+    /// Languages whose shortcut already works for something else in Nook.
+    @Published private(set) var languagesTaken: Set<String> = []
     /// While Settings records a new shortcut: the old one does nothing.
     var paused = false { didSet { apply() } }
     /// Bumped when a model is installed or deleted, so views read `isInstalled` again.
@@ -124,8 +132,11 @@ final class Dictation: ObservableObject {
     /// Recording, recognising or putting the clipboard back: no restart for an update now.
     var isBusy: Bool { phase != .idle || TextInsertion.restoring }
 
-    /// On the main thread: something to tell the person; `settings` adds a button to the Dictation settings.
-    var onNotice: ((_ title: String, _ detail: String, _ settings: Bool) -> Void)?
+    /// The language the speech is being translated into; nil during plain dictation.
+    var language: String? { if case .language(let code) = trigger, phase != .idle { code } else { nil } }
+
+    /// On the main thread: something to tell the person; `settings` adds a button to that settings pane.
+    var onNotice: ((_ title: String, _ detail: String, _ settings: SettingsPane?) -> Void)?
     /// The level meter in the notch: 0…1, about 12 times a second while recording.
     var onLevel: ((Float) -> Void)?
     /// On the main thread: other sound goes down (true: the key is held for a recording, or the microphone is on) or
@@ -158,8 +169,10 @@ final class Dictation: ObservableObject {
     private let logURL = supportDir.appendingPathComponent("dictation-debug.log")
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var trigger = Trigger.other
     private var target: NSRunningApplication?
     private var limit: Timer?
+    private let translator = Translator()
 
     private var watch: CFMachPort?
     private var watchSource: CFRunLoopSource?
@@ -194,10 +207,32 @@ final class Dictation: ObservableObject {
                                      onRelease: { [weak self] in self?.comboReleased() }) { [weak self] in self?.comboPressed() }
         }
         if shortcutTaken != taken { shortcutTaken = taken }
+        let translations = Settings.translations
+        applyLanguages(paused ? [] : translations)
         if !Settings.dictation {
-            cancel()
-            unload()
+            if language == nil { cancel() }
+            if translations.isEmpty { unload() }
         }
+    }
+
+    /// Hot key ids of the languages: 10 and up (100 and up belong to the search).
+    private func applyLanguages(_ translations: [Translation]) {
+        languageKeys.forEach(HotKey.unregister(id:))
+        languageKeys = []
+        languageDown = nil
+        var taken: Set<String> = []
+        for (index, item) in translations.enumerated() {
+            guard let shortcut = item.shortcut else { continue }
+            let id = UInt32(10 + index), code = item.code
+            if HotKey.register(id: id, keyCode: shortcut.keyCode, modifiers: shortcut.modifiers,
+                               onRelease: { [weak self] in self?.languageReleased(code) },
+                               { [weak self] in self?.languagePressed(code) }) {
+                languageKeys.append(id)
+            } else {
+                taken.insert(code)
+            }
+        }
+        if languagesTaken != taken { languagesTaken = taken }
     }
 
     // MARK: Key
@@ -222,7 +257,7 @@ final class Dictation: ObservableObject {
                                            userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
             // Without Accessibility trust a listening tap needs Input Monitoring instead.
             CGRequestListenEventAccess()
-            onNotice?(L("Nook не слышит клавишу"), L("Разрешите Nook «Мониторинг ввода» в Системных настройках"), true)
+            onNotice?(L("Nook не слышит клавишу"), L("Разрешите Nook «Мониторинг ввода» в Системных настройках"), .dictation)
             return
         }
         watch = port
@@ -253,7 +288,7 @@ final class Dictation: ObservableObject {
             // keyboard). Also after a slow start: the recording that began is dropped.
             chord = true
             holdWork?.cancel()
-            if Settings.dictationMode == .hold && phase == .recording { cancel() } else if phase == .idle { duck(false) }
+            if Settings.dictationMode == .hold && isRecording(.modifier) { cancel() } else if phase == .idle { duck(false) }
         }
     }
 
@@ -265,7 +300,7 @@ final class Dictation: ObservableObject {
         duck(true)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.keyDownAt != nil, !self.chord else { return }
-            self.begin()
+            self.begin(.modifier)
             if self.phase != .recording { self.duck(false) }
         }
         holdWork = work
@@ -278,13 +313,13 @@ final class Dictation: ObservableObject {
         holdWork?.cancel()
         switch Settings.dictationMode {
         case .hold:
-            if phase == .recording { finish() } else if phase == .idle { duck(false) }
+            if isDictating && !chord { finish() } else if phase == .idle { duck(false) }
         case .toggle:
             guard let downAt, !chord, Date().timeIntervalSince(downAt) < 0.3 else { lastTap = nil; return }
-            if phase == .recording { finish(); lastTap = nil; return }
+            if isDictating { finish(); lastTap = nil; return }
             if let lastTap, Date().timeIntervalSince(lastTap) < 0.4 {
                 self.lastTap = nil
-                begin()
+                begin(.modifier)
             } else {
                 lastTap = Date()
             }
@@ -298,17 +333,43 @@ final class Dictation: ObservableObject {
         guard !comboDown else { return }
         comboDown = true
         switch Settings.dictationMode {
-        case .hold: if phase == .idle { begin() }
-        case .toggle: phase == .recording ? finish() : begin()
+        case .hold: begin()
+        case .toggle: isDictating ? finish() : begin()
         }
     }
 
     private func comboReleased() {
         comboDown = false
-        if Settings.dictationMode == .hold && phase == .recording { finish() }
+        if Settings.dictationMode == .hold && isDictating { finish() }
     }
 
-    /// Return finishes and Escape cancels while recording; both are kept from the app in front.
+    /// A translation shortcut needs no mode: one press starts and the next one ends; held for longer, it ends when let go.
+    private var languageKeys: [UInt32] = []
+    private var languageDown: (code: String, since: Date)?
+
+    private func languagePressed(_ code: String) {
+        guard languageDown == nil else { return }
+        languageDown = (code, Date())
+        if isRecording(.language(code)) { return finish() }
+        // ⌥ alone may be the dictation key: this press was not meant for it, whether it has started one or not yet.
+        chord = true
+        holdWork?.cancel()
+        if isRecording(.modifier) { cancel() }
+        begin(.language(code))
+    }
+
+    private func languageReleased(_ code: String) {
+        guard let down = languageDown, down.code == code else { return }
+        languageDown = nil
+        if isRecording(.language(code)), Date().timeIntervalSince(down.since) > 0.4 { finish() }
+    }
+
+    private func isRecording(_ trigger: Trigger) -> Bool { phase == .recording && self.trigger == trigger }
+
+    /// The dictation key ends any dictation, however it was started, but not a translation (⌥ let go after ⌥.).
+    private var isDictating: Bool { phase == .recording && language == nil }
+
+    /// Return finishes a recording, Escape cancels until the text is in; both are kept from the app in front.
     private func installKeys() {
         guard keys == nil else { return }
         let mask = CGEventMask(1) << CGEventMask(CGEventType.keyDown.rawValue)
@@ -319,10 +380,13 @@ final class Dictation: ObservableObject {
                 if let tap = dictation.keys { CGEvent.tapEnable(tap: tap, enable: true) }
                 return Unmanaged.passUnretained(event)
             }
-            switch event.getIntegerValueField(.keyboardEventKeycode) {
-            case 36, 76: DispatchQueue.main.async { dictation.finish() }
-            case 53: DispatchQueue.main.async { dictation.cancel() }
-            default: return Unmanaged.passUnretained(event)
+            let key = event.getIntegerValueField(.keyboardEventKeycode)
+            if key == 53 {
+                DispatchQueue.main.async { dictation.cancel() }
+            } else if key == 36 || key == 76, dictation.phase == .recording {
+                DispatchQueue.main.async { dictation.finish() }
+            } else {
+                return Unmanaged.passUnretained(event)
             }
             return nil
         }
@@ -347,15 +411,22 @@ final class Dictation: ObservableObject {
 
     func toggle() { phase == .recording ? finish() : begin() }
 
-    func begin() {
+    func begin() { begin(.other) }
+
+    private func begin(_ trigger: Trigger) {
         guard phase == .idle else { return }
-        guard Settings.dictation else {
-            onNotice?(L("Диктовка выключена"), L("Включите её: Настройки Nook → Диктовка"), true)
+        if case .language = trigger {
+            if let missing = Translator.missing {
+                onNotice?(missing, L("Настройки Nook → Перевод"), .translation)
+                return
+            }
+        } else if !Settings.dictation {
+            onNotice?(L("Диктовка выключена"), L("Включите её: Настройки Nook → Диктовка"), .dictation)
             return
         }
         let model = Settings.dictationModel
         guard model.isInstalled else {
-            onNotice?(L("Модель не скачана"), L("Скачайте её: Настройки Nook → Диктовка"), true)
+            onNotice?(L("Модель не скачана"), L("Скачайте её: Настройки Nook → Диктовка"), .dictation)
             return
         }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -365,24 +436,20 @@ final class Dictation: ObservableObject {
             AVCaptureDevice.requestAccess(for: .audio) { _ in }
             return
         default:
-            onNotice?(L("Нет доступа к микрофону"), L("Разрешите микрофон для Nook в Системных настройках"), true)
+            onNotice?(L("Нет доступа к микрофону"), L("Разрешите микрофон для Nook в Системных настройках"), .dictation)
             return
         }
         guard !microphoneStuck else {
-            onNotice?(L("Микрофон не отвечает"), L("Перезапустите Nook или выберите другой микрофон в настройках диктовки"), false)
+            onNotice?(L("Микрофон не отвечает"), L("Перезапустите Nook или выберите другой микрофон в настройках диктовки"), nil)
             return
         }
         target = NSWorkspace.shared.frontmostApplication
         session += 1
         let current = session
-        lock.withLock { samples.removeAll(keepingCapacity: true) }
-        liveText = ""
-        if model == .nemotron {
-            let live = loadedStream()
-            live.begin(language: Settings.dictationLanguage)
-            lock.withLock { feeding = live }
-        }
+        let live = model == .nemotron ? loadedStream() : nil
+        self.trigger = trigger
         phase = .recording
+        if let language { translator.prepare(language) }
         startedAt = Date()
         duck(true)
         installKeys()
@@ -391,13 +458,20 @@ final class Dictation: ObservableObject {
             guard let self, self.session == current, self.openedSession != current else { return }
             self.microphoneStuck = true
             self.endRecording()
-            self.phase = .idle
-            self.onNotice?(L("Микрофон не отвечает"), L("Перезапустите Nook или выберите другой микрофон в настройках диктовки"), false)
+            self.rest()
+            self.onNotice?(L("Микрофон не отвечает"), L("Перезапустите Nook или выберите другой микрофон в настройках диктовки"), nil)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: watchdog)
         let device = Settings.dictationMicrophone
+        let spoken = Settings.dictationLanguage
         audioQueue.async { [weak self] in
             guard let self else { return }
+            // Here, behind the end of a recording cancelled just before: that one would take the new samples with it.
+            live?.begin(language: spoken)
+            self.lock.withLock {
+                self.samples.removeAll(keepingCapacity: true)
+                self.feeding = live
+            }
             let started = Date()
             let result = Result { try AudioInput(device: device) { [weak self] chunk in self?.append(chunk) } }
             if case .success(let opened) = result { self.microphone = opened }
@@ -418,8 +492,8 @@ final class Dictation: ObservableObject {
                 case .failure(let error):
                     guard self.session == current, self.phase == .recording else { return }
                     self.endRecording()
-                    self.phase = .idle
-                    self.onNotice?(L("Микрофон не включился"), error.localizedDescription, false)
+                    self.rest()
+                    self.onNotice?(L("Микрофон не включился"), error.localizedDescription, nil)
                 }
             }
         }
@@ -431,6 +505,7 @@ final class Dictation: ObservableObject {
         guard phase == .recording else { return }
         endRecording()
         phase = .transcribing
+        let current = session
         // After the microphone is closed: its last buffer is in.
         audioQueue.async { [weak self] in
             guard let self else { return }
@@ -439,7 +514,7 @@ final class Dictation: ObservableObject {
                 defer { self.samples = []; self.feeding = nil }
                 return (self.samples, self.feeding)
             }
-            DispatchQueue.main.async { self.transcribe(audio, live: live) }
+            DispatchQueue.main.async { if self.session == current { self.transcribe(audio, live: live) } }
         }
     }
 
@@ -449,8 +524,7 @@ final class Dictation: ObservableObject {
         guard audio.count > ParakeetEngine.sampleRate / 3 else {
             note(String(format: "too short: %.2f s of audio", seconds))
             live?.reset()
-            liveText = ""
-            phase = .idle
+            rest()
             return
         }
         // At the lowered level the end sound would hardly be heard.
@@ -460,6 +534,7 @@ final class Dictation: ObservableObject {
         }
         let model = Settings.dictationModel
         let target = self.target
+        let current = session
         queue.async { [weak self] in
             guard let self else { return }
             let context = Settings.dictationSmartCase ? Self.textBeforeCursor() : nil
@@ -468,48 +543,69 @@ final class Dictation: ObservableObject {
                 self.note(String(format: "%.1f s of audio recognized in %.2f s%@: ", seconds, Date().timeIntervalSince(started),
                                  live == nil ? "" : " (streaming)")
                           + ((try? result.get()).map { "\($0.count) characters" } ?? String(describing: result)))
-                DispatchQueue.main.async { self.deliver(result, context: context, into: target) }
+                DispatchQueue.main.async { if self.session == current { self.deliver(result, context: context, into: target) } }
             }
             if let live {
-                live.finish(deliver)
+                // Cancelled meanwhile: the stream may already belong to the next recording.
+                DispatchQueue.main.async { if self.session == current { live.finish(deliver) } }
             } else {
                 deliver(Result { try self.engine(for: model).transcribe(audio) })
             }
         }
     }
 
-    /// On the main thread: the recognized text goes in, or the person hears why not.
+    /// On the main thread: the recognized text goes in (translated first if a language was asked for), or the person hears
+    /// why not.
     private func deliver(_ result: Result<String, Error>, context: String?, into target: NSRunningApplication?) {
-        phase = .idle
-        liveText = ""
+        let spoken = (try? result.get())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let language, !spoken.isEmpty { return translate(spoken, into: language, context: context, target: target) }
+        rest()
         switch result {
-        case .success(let text):
-            let fitted = Self.fit(text, after: context)
-            if fitted.isEmpty {
-                onNotice?(L("Речь не распознана"), L("Говорите ближе к микрофону или громче"), false)
-            } else {
-                insert(fitted, into: target)
-            }
-        case .failure(let error):
-            onNotice?(L("Не удалось распознать речь"), error.localizedDescription, false)
+        case .success(let text): insert(Self.fit(text, after: context), into: target)
+        case .failure(let error): onNotice?(L("Не удалось распознать речь"), error.localizedDescription, nil)
         }
-        scheduleUnload()
     }
 
+    private func translate(_ spoken: String, into language: String, context: String?, target: NSRunningApplication?) {
+        let started = Date()
+        translator.translate(spoken, into: language) { [weak self] result in
+            guard let self else { return }
+            self.note(String(format: "%d characters translated in %.2f s: ", spoken.count, Date().timeIntervalSince(started))
+                      + ((try? result.get()).map { "\($0.count) characters" } ?? "failed"))
+            self.rest()
+            switch result {
+            case .success(let text): self.insert(Self.fit(text, after: context), into: target)
+            case .failure(let error):
+                // What was said is not lost, and it does not land in the message untranslated.
+                Self.copy(spoken)
+                self.onNotice?(L("Перевод не получился"), L("Сказанное в буфере. \(error.localizedDescription)"), .translation)
+            }
+        }
+    }
+
+    /// Escape, or another key that makes it a shortcut: at any moment before the text goes in.
     func cancel() {
-        guard phase == .recording else { return }
-        endRecording()
-        phase = .idle
-        liveText = ""
+        guard phase != .idle else { return }
+        if phase == .recording { endRecording() }
+        // The answers still on their way belong to nobody now.
+        session += 1
+        rest()
+        let live = stream
         audioQueue.async { [weak self] in
             guard let self else { return }
             self.closeMicrophone()
-            let live = self.lock.withLock { () -> NemotronStream? in
-                defer { self.samples = []; self.feeding = nil }
-                return self.feeding
-            }
+            self.lock.withLock { self.samples = []; self.feeding = nil }
             live?.reset()
         }
+    }
+
+    /// The text is in, or there will be none.
+    private func rest() {
+        translator.cancel()
+        removeKeys()
+        phase = .idle
+        liveText = ""
+        scheduleUnload()
     }
 
     @discardableResult
@@ -525,10 +621,9 @@ final class Dictation: ObservableObject {
         microphone = nil
     }
 
-    /// On the main thread: the keys, the time limit, the timer in the notch and the lowered volume.
+    /// On the main thread: the time limit, the timer in the notch and the lowered volume.
     private func endRecording() {
         soundBack = Date().addingTimeInterval(duck(false))
-        removeKeys()
         limit?.invalidate()
         limit = nil
         startedAt = nil
@@ -553,16 +648,24 @@ final class Dictation: ObservableObject {
     /// Through the clipboard and ⌘V (works in every app); the clipboard gets its content back afterwards.
     /// Marked transient, so clipboard managers (Nook's history too) skip it (`TextInsertion`).
     private func insert(_ text: String, into target: NSRunningApplication?) {
-        let board = NSPasteboard.general
-        guard Settings.dictationPaste else {
-            board.clearContents()
-            board.setString(text, forType: .string)
+        guard !text.isEmpty else {
+            onNotice?(L("Речь не распознана"), L("Говорите ближе к микрофону или громче"), nil)
+            return
+        }
+        // ⌘V needs Accessibility; without it the text would be gone.
+        guard Settings.dictationPaste, AXIsProcessTrusted() else {
+            Self.copy(text)
             note("copied")
-            onNotice?(L("Текст скопирован"), L("Вставьте его: ⌘V"), false)
+            onNotice?(L("Текст скопирован"), L("Вставьте его: ⌘V"), nil)
             return
         }
         note("pasted")
         TextInsertion.paste(text, into: target)
+    }
+
+    private static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     /// Up to three characters before the cursor in the focused text field (Accessibility); nil if unknown.
@@ -591,7 +694,8 @@ final class Dictation: ObservableObject {
         return nil
     }
 
-    /// After ". " or in an empty field: a capital; right after a word: a space before the text.
+    /// After ". " or in an empty field: a capital; right after a word: a space before the text, except in a script written
+    /// without spaces.
     /// A capital is never lowered mid-sentence: German nouns and English "I" keep theirs.
     static func fit(_ raw: String, after context: String?) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -599,8 +703,14 @@ final class Dictation: ObservableObject {
         let before = context.trimmingCharacters(in: .whitespaces)
         let sentenceStart = before.isEmpty || before.last.map { ".!?…\n".contains($0) } == true
         if sentenceStart, first.isLowercase { text = first.uppercased() + text.dropFirst() }
-        if let last = context.last, !last.isWhitespace, !"([{«„\"'/".contains(last) { text = " " + text }
+        if let last = context.last, !last.isWhitespace, !"([{«„\"'/".contains(last), !isSpaceless(first) { text = " " + text }
         return text
+    }
+
+    /// Thai, Japanese and Chinese, with their punctuation.
+    private static func isSpaceless(_ character: Character) -> Bool {
+        guard let code = character.unicodeScalars.first?.value else { return false }
+        return [0x0E00...0x0E7F, 0x3000...0x30FF, 0x3400...0x9FFF, 0xFF00...0xFFEF].contains { $0.contains(code) }
     }
 
     // MARK: Model

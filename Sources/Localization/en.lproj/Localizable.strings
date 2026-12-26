@@ -1384,7 +1384,7 @@
 "Что появляется из выреза: уведомления, громкость, нагрузка" = "What comes out of the notch: notifications, volume, load";
 "Разрешения macOS, приватность и данные Nook" = "macOS permissions, privacy and Nook's data";
 "Горячие клавиши" = "Shortcuts";
-"Меняются в разделах «Поиск» и «Диктовка»." = "Changed under Search and Dictation.";
+"Меняются в разделах «Поиск», «Диктовка» и «Перевод»." = "Changed under Search, Dictation and Translation.";
 "⌘1–⌘8 открывают вкладки. Календарь — в плитке на «Главной» или ⌘7. Одна вкладка остаётся всегда." = "⌘1–⌘8 open the tabs. The calendar opens from its tile on Home or with ⌘7. One tab always stays.";
 "Кнопки в шапке" = "Header buttons";
 "Кто отвечает" = "Who answers";
@@ -1587,3 +1587,27 @@
 "T3 Code закрыт" = "T3 Code is closed";
 "База не читается, работают хуки" = "The database cannot be read; the hooks still work";
 "T3 Code не назвал причину" = "T3 Code gave no reason";
+
+/* Spoken translation: Settings → Translation and the notch */
+"Перевод" = "Translation";
+"Говорите на своём языке, вставится готовый текст на другом" = "Speak your language, finished text goes in another";
+"Языки" = "Languages";
+"Нажмите сочетание, скажите и нажмите его ещё раз или ↩. Или держите его, пока говорите. Esc отменяет." = "Press the shortcut, speak, then press it again or ↩. Or hold it while you speak. Esc cancels.";
+"Добавить язык" = "Add Language";
+"Убрать язык" = "Remove Language";
+"%@ уже занято: %@" = "%@ is already taken: %@";
+"Модель речи не скачана" = "Speech model not downloaded";
+"Речь распознаёт та же модель, что и в диктовке" = "The dictation model recognizes the speech";
+"Диктовка…" = "Dictation…";
+"Без него готовый текст придётся вставлять самому: ⌘V" = "Without it you paste the finished text yourself: ⌘V";
+"Кто переводит" = "Who translates";
+"Переводит" = "Provider";
+"Голос остаётся на этом Mac, в Claude уходит только текст. Говорить можно на европейских языках, с моделью «Живая» — и на многих других." = "Your voice stays on this Mac; only the text goes to Claude. You can speak European languages, and many others with the Live model.";
+"Haiku быстрее, но чаще ошибается. Opus точнее, но медленнее" = "Haiku is faster but makes more mistakes. Opus is more accurate but slower";
+"Перевод: %@" = "Translation: %@";
+"Настройки Nook → Перевод" = "Nook Settings → Translation";
+"Перевод не получился" = "Translation failed";
+"Сказанное в буфере. %@" = "Your words are on the clipboard. %@";
+"Claude не ответил вовремя" = "Claude didn’t answer in time";
+"Claude не перевёл текст" = "Claude didn’t translate it";
+"Перевожу" = "Translating";

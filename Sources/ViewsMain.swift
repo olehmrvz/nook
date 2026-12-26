@@ -355,15 +355,18 @@ struct CollapsedView: View {
                 .padding(.leading, 10)
             case .dictation:
                 let recording = model.dictation.phase == .recording
+                let language = model.dictation.language
                 HStack(spacing: 6) {
-                    Image(systemName: recording ? "mic.fill" : "waveform")
+                    Image(systemName: recording ? "mic.fill" : language == nil ? "waveform" : "character.bubble.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(recording ? Palette.red : Palette.violet.lifted())
                         .symbolEffect(.pulse, isActive: recording && !Motion.reduce)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 16)
                         .background { if recording { MicRipple(color: Palette.red) } }
-                    Text(recording ? L("Запись") : L("Распознаю")).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                    // The language it is spoken for: with several of them the wrong shortcut shows at once.
+                    Text(recording ? language.map(Translation.shortName) ?? L("Запись") : language == nil ? L("Распознаю") : L("Перевожу"))
+                        .font(.system(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
                         .contentTransition(.interpolate)
                 }
                 .animation(Motion.quick, value: recording)

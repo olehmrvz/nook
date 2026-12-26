@@ -219,7 +219,8 @@ Timer values are checked: more than 0 and at most 24 h.
   Home's event tile, the search, ⌘7 and `--show calendar` open it, and Home's button is lit meanwhile (`Tab.button`).
 - **Dictation:** `Sources/Dictation.swift` (key, audio, text) and `Sources/Parakeet.swift` (models, download,
   recognition). A listen-only event tap watches one modifier key while dictation is on (Accessibility); held 0.25 s
-  without another key → recording; an active tap swallows Return (finish) and Escape (cancel) only while recording.
+  without another key → recording; an active tap swallows Return (finish) while recording and Escape (cancel) until the
+  text goes in.
   The microphone is an Audio Queue that records 16 kHz mono Float32 itself (`AudioInput`), opened and closed on
   `audioQueue`, never on the main thread: Core Audio can hang while it asks the hardware (AVAudioEngine's
   `inputNode` once froze the whole notch there). A watchdog gives up after 3 s: "The microphone isn't responding",
@@ -233,12 +234,43 @@ Timer values are checked: more than 0 and at most 24 h.
   open, length, recognition time, characters, pasted or copied (never the text). Recognition on a serial queue: Parakeet TDT 0.6B v3 in Core ML
   (Preprocessor → Encoder → Decoder/JointDecisionv3, greedy TDT, 15 s windows cut at the quietest moment, decoder
   state carried over). Text goes in by clipboard + ⌘V, marked `org.nspasteboard.TransientType`, and the previous
-  clipboard comes back 0.6 s later; Accessibility reads 3 characters before the cursor for case and spacing.
+  clipboard comes back 0.6 s later; without Accessibility it stays on the clipboard and a notice says so. Accessibility
+  reads 3 characters before the cursor for case and spacing.
   Models: `~/Library/Application Support/Nook/Models/parakeet-{ultra,redux}`, every file pinned by revision, size
   and SHA-256 (`ParakeetFile`); downloads go to `*.partial` and are renamed only when complete. To try the engine
   without the app, compile `Sources/Parakeet.swift` with a small `main.swift` (it needs `supportDir`) and feed it
   `say -o x.aiff` speech. Ultra: 7 s of speech in ~0.1 s on M-series, first load ~10 s (Core ML compiles for the
   Neural Engine), then ~0.2 s. Redux needs macOS 15 and loads slower (~12 s).
+- **Spoken translation:** `Sources/Translation.swift`, Settings → Translation. Speech in any language the dictation model
+  knows goes in as a finished text in the language of the shortcut. It is a dictation with another trigger
+  (`Dictation.Trigger.language`): one press starts, the next one or Return ends, a press longer than 0.4 s ends when let
+  go. It ignores the dictation mode and works with dictation switched off. If the translation fails, the spoken text goes
+  to the clipboard with a notice: it never lands in the message untranslated.
+  - Shortcuts: hot key ids 10 and up. macOS refuses a combination only when Nook itself has it (−9878), and
+    `SettingsState.holder(of:besides:)` names what has it. One that another app holds registers without an error, so Nook
+    cannot tell. ⌥ + a key no longer types its own sign: on a German keyboard ⌥L is @ and ⌥E is €.
+  - A language refuses a taken combination; dictation, search and the items of the search keep it with a warning on both
+    sides. The first of dictation, languages, search, items gets it. Every change registers all of them again
+    (`SettingsState.applyShortcuts`), so a combination that was given up works at once where it had to wait.
+  - `Translator` sends Claude the recognized text and nothing else. With the subscription, `claude -p` starts together with
+    the recording and waits on stdin (`--input-format stream-json`): 0.8–0.9 s until the text is complete instead of
+    1.1–1.2 s. It holds about 200 MB while it waits and ends with the recording, or about 1 s after Nook.
+  - `--setting-sources ""` and `--strict-mcp-config` have to stay. Without the first, the person's own
+    `~/.claude/CLAUDE.md` goes along with every phrase (6,300 tokens instead of 630). Without the second, a waiting
+    process loads their MCP servers (110,000 tokens).
+  - The answer stands in `<message>` tags, and the last pair counts: now and then the model adds a remark after them, or
+    corrects itself and writes the message again. An answer without the tags is a failure, so a remark never goes in as the
+    person's own words. All 1,854 measured answers had them.
+  - The languages: 41, each tried with eight phrases. Which ones can be spoken depends on the speech model: Parakeet
+    hears 25 European languages; Nemotron also heard Turkish, Japanese, Chinese, Korean, Arabic and Hindi right.
+  - The prompt (`Translator.instruction`) answers faults that were seen: a request was carried out ("Tell Tom I'll be
+    late" became "I'll be late"); the German filler "also" came out as the English word; Аня became Ana or Ayşe, and
+    Kate became Катя; English words or a second script stood in the text; a long speech kept its corrections and came as
+    one paragraph. Short phrases alone do not show the last ones. The test phrases, the numbers per model and the known
+    limits: `docs/exec-plans/active/spoken-translation.md`. Measure again after any change to the prompt.
+  - To try the whole path without the app, copy all of `Sources/*.swift`, take `@main` out of `App.swift`, add a file with
+    your own `@main` and feed it `say` speech. `say -v` falls back to an English voice without a word when it does not
+    know the name ("Mónica", "Eddy (Spanish …)"): listen to the file before you blame the recognition.
 - **Streaming dictation engine (not in the UI yet):** `Sources/Nemotron.swift`, NVIDIA Nemotron 3.5 ASR Streaming 0.6B
   in FluidInference's Core ML build (`multilingual/1120ms`, 615 MB, pinned like Parakeet; installed to
   `Models/nemotron-3.5-1120ms` by `ModelDownload(manifest: NemotronModel.manifest)`). `NemotronStream`: `begin(language:)`

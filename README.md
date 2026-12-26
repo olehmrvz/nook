@@ -78,7 +78,10 @@ The same notch replaces a handful of small utilities. It is one free app, and ev
 ### Dictation
 
 - Hold right ⌥, speak, let go: the text appears where the cursor is.
-- Speech recognition runs on your Mac (NVIDIA Parakeet, 25 European languages). Audio is never saved or sent.
+- **Speak one language, write another:** give a language its own shortcut, press it and speak yours. A finished message
+  goes in, without the "um" and "no, wait". 41 languages to write in, through Claude.
+- Speech recognition runs on your Mac (NVIDIA Parakeet, 25 European languages). Audio is never saved or sent;
+  for a translation Claude gets only the recognized text.
 
 ### Windows and snippets
 
@@ -138,8 +141,8 @@ macOS asks for a permission the first time you use a feature that needs it.
 ## Privacy
 
 - No account, no analytics, no ads. Your data stays in `~/Library/Application Support/Nook`.
-- Nook goes online only for the weather, updates, exchange rates, the one-time dictation model download and AI
-  when you ask.
+- Nook goes online only for the weather, updates, exchange rates, the one-time dictation model download, and AI
+  and translations when you ask.
 - Updates install only if they are signed with Nook's Developer ID.
 
 More: [SECURITY.md](SECURITY.md).

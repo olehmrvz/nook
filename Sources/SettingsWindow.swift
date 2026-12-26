@@ -8,14 +8,14 @@ import SwiftUI
 
 /// Sections of the Settings window, in sidebar order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, agents, privacy, updates, thanks
+    case general, panel, launcher, snippets, clipboard, ai, notch, notifications, dictation, translation, agents, privacy, updates, thanks
 
     var id: String { rawValue }
     /// The sidebar: what Nook shows, its tools, and Nook itself. `.notch` has no row of its own: what the notch
     /// shows is set up under "Уведомления" (`--show settings:notch` opens it there).
     static let groups: [(title: String?, panes: [SettingsPane])] = [
         (nil, [.general, .panel, .notifications, .agents]),
-        (L("Инструменты"), [.launcher, .ai, .snippets, .clipboard, .dictation]),
+        (L("Инструменты"), [.launcher, .ai, .snippets, .clipboard, .dictation, .translation]),
         ("Nook", [.privacy, .updates, .thanks]),
     ]
 
@@ -30,6 +30,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: L("Вырез")
         case .notifications: L("Уведомления")
         case .dictation: L("Диктовка")
+        case .translation: L("Перевод")
         case .agents: L("Агенты")
         case .privacy: L("Доступы")
         case .updates: L("Обновления")
@@ -48,6 +49,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: "rectangle.topthird.inset.filled"
         case .notifications: "bell.badge.fill"
         case .dictation: "waveform"
+        case .translation: "character.bubble.fill"
         case .agents: "sparkles"
         case .privacy: "hand.raised.fill"
         case .updates: "arrow.down.circle.fill"
@@ -62,7 +64,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .panel, .clipboard, .privacy: Tone.info
         case .launcher: Tone.limit
         case .snippets, .updates: Tone.done
-        case .ai, .dictation: Tone.meeting
+        case .ai, .dictation, .translation: Tone.meeting
         case .notifications: Tone.attention
         case .agents: Tone.ink
         case .thanks: Tone.focus
@@ -81,6 +83,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: L("Что показывает вырез, когда панель закрыта")
         case .notifications: L("Что появляется из выреза: уведомления, громкость, нагрузка")
         case .dictation: L("Голос в текст по правому ⌥, без интернета")
+        case .translation: L("Говорите на своём языке, вставится готовый текст на другом")
         case .agents: L("Claude Code, Codex и T3 Code: статус, запросы и лимиты")
         case .privacy: L("Разрешения macOS, приватность и данные Nook")
         case .updates: L("Новые версии Nook")
@@ -344,23 +347,51 @@ final class SettingsState: ObservableObject {
     func setLauncher(_ on: Bool) {
         objectWillChange.send()
         Settings.launcher = on
-        launcherKeyTaken = !(app?.applyLauncherHotKey() ?? true)
+        applyShortcuts()
     }
 
     func setLauncherShortcut(_ shortcut: Shortcut) {
         objectWillChange.send()
         Settings.launcherShortcut = shortcut
-        launcherKeyTaken = !(app?.applyLauncherHotKey() ?? true)
+        applyShortcuts()
     }
 
-    func recordingLauncherShortcut(_ recording: Bool) {
-        launcherKeyTaken = !(app?.applyLauncherHotKey(paused: recording) ?? true)
+    func setItemShortcut(_ shortcut: Shortcut?, for id: String) {
+        model.launcher.setHotkey(shortcut, for: id)
+        applyShortcuts()
     }
 
-    func setDictationShortcut(_ shortcut: Shortcut) {
-        objectWillChange.send()
-        Settings.dictationShortcut = shortcut
-        model.dictation.apply()
+    // Shortcuts
+
+    /// While one is being recorded: pressing a combination that Nook already has records it instead of using it.
+    func pauseShortcuts(_ paused: Bool) {
+        model.dictation.paused = paused
+        launcherKeyTaken = !(app?.applyLauncherHotKey(paused: paused) ?? true)
+        model.launcher.pauseHotkeys(paused)
+    }
+
+    /// All of them anew: one may have waited for a combination that another one has just given up.
+    private func applyShortcuts() {
+        pauseShortcuts(true)
+        pauseShortcuts(false)
+    }
+
+    /// Why a combination does not work: something else in Nook has it, or another app does (`taken`: macOS refused it).
+    /// Its owner is a language's code, a search item's id, or `launcher` and `dictation`, as their panes are called.
+    func conflict(_ shortcut: Shortcut, of owner: String, taken: Bool) -> String? {
+        if let holder = holder(of: shortcut, besides: owner) { return L("\(shortcut.title) уже занято: \(holder)") }
+        return taken ? L("Сочетание занято другой программой") : nil
+    }
+
+    private func holder(of shortcut: Shortcut, besides owner: String) -> String? {
+        let search = SettingsPane.launcher, dictation = SettingsPane.dictation
+        if owner != search.id, Settings.launcher, shortcut == Settings.launcherShortcut { return search.title }
+        if owner != dictation.id, Settings.dictation, shortcut == Settings.dictationShortcut { return dictation.title }
+        if let other = Settings.translations.first(where: { $0.code != owner && $0.shortcut == shortcut }) {
+            return Translation.ownName(other.code)
+        }
+        let item = Settings.launcherHotkeys.first { $0.key != owner && Shortcut(stored: $0.value) == shortcut }
+        return item.map { item in model.launcher.everything.first { $0.id == item.key }?.title ?? search.title }
     }
 
     // Dictation
@@ -368,14 +399,47 @@ final class SettingsState: ObservableObject {
     func setDictation(_ on: Bool) {
         objectWillChange.send()
         Settings.dictation = on
-        model.dictation.apply()
-        guard on else { return }
+        applyShortcuts()
+        if on { askForVoice() }
+    }
+
+    func setDictationShortcut(_ shortcut: Shortcut) {
+        objectWillChange.send()
+        Settings.dictationShortcut = shortcut
+        applyShortcuts()
+    }
+
+    /// What speaking and pasting need from macOS.
+    private func askForVoice() {
         if !AXIsProcessTrusted() { askAccessibility() }
         if microphone == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { _ in
                 DispatchQueue.main.async { self.microphone = AVCaptureDevice.authorizationStatus(for: .audio) }
             }
         }
+    }
+
+    // Translation
+
+    func addTranslation(_ code: String) {
+        objectWillChange.send()
+        Settings.translations.append(Translation(code: code))
+    }
+
+    func removeTranslation(_ code: String) {
+        objectWillChange.send()
+        Settings.translations.removeAll { $0.code == code }
+        applyShortcuts()
+    }
+
+    /// False when something in Nook already has this combination: the language keeps the one it had.
+    func setTranslationShortcut(_ shortcut: Shortcut, for code: String) -> Bool {
+        guard holder(of: shortcut, besides: code) == nil else { return false }
+        objectWillChange.send()
+        Settings.translations = Settings.translations.map { $0.code == code ? Translation(code: code, shortcut: shortcut) : $0 }
+        applyShortcuts()
+        askForVoice()
+        return true
     }
 
     func openMicrophone() {
@@ -415,6 +479,7 @@ struct SettingsView: View {
                 case .ai: AIPane(assistant: state.model.assistant)
                 case .notifications, .notch: NotificationsPane(state: state)
                 case .dictation: DictationPane(state: state, dictation: state.model.dictation)
+                case .translation: TranslationPane(state: state, dictation: state.model.dictation)
                 // Only this pane follows the agents: they change on every tool call.
                 case .agents: AgentsPane(state: state, agents: state.model.agents, t3: state.model.t3)
                 case .privacy: PrivacyPane(state: state)
@@ -427,7 +492,8 @@ struct SettingsView: View {
             .background(Color(hex: 0x0B0B0D))
         }
         .ignoresSafeArea()
-        .frame(minWidth: 760, minHeight: 500)
+        // The height of the sidebar: it does not scroll.
+        .frame(minWidth: 760, minHeight: 564)
     }
 }
 
@@ -486,7 +552,7 @@ struct NoteText: View {
 
 /// A warning line inside a group: "Сочетание занято другой программой".
 struct WarningLine: View {
-    let text: LocalizedStringKey
+    let text: String
     var body: some View {
         SettingsLine {
             Label(text, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Tone.attention)
@@ -532,10 +598,15 @@ struct GeneralPane: View {
                     ForEach(GameSleep.allCases) { Text($0.title).tag($0) }
                 }
             }
-            SettingsGroup("Горячие клавиши", footer: "Меняются в разделах «Поиск» и «Диктовка».") {
+            SettingsGroup("Горячие клавиши", footer: "Меняются в разделах «Поиск», «Диктовка» и «Перевод».") {
                 SettingsRow("Поиск") { KeysText(keys: Settings.launcherShortcut.title) }
                 SettingsRow("Буфер обмена") { KeysText(keys: "⌃⌘V") }
                 SettingsRow("Диктовка") { KeysText(keys: Settings.dictationShortcut.title) }
+                ForEach(Settings.translations) { item in
+                    if let shortcut = item.shortcut {
+                        SettingsRow("Перевод: \(Translation.title(item.code))") { KeysText(keys: shortcut.title) }
+                    }
+                }
             }
             HStack {
                 Spacer()
@@ -598,11 +669,14 @@ struct LauncherPane: View {
                 SettingsToggle("Поиск в вырезе", isOn: state.bind({ Settings.launcher }, state.setLauncher))
                 SettingsRow("Сочетание клавиш") {
                     ShortcutRecorder(shortcut: Settings.launcherShortcut, fallback: .launcher,
-                                     onRecording: state.recordingLauncherShortcut,
+                                     onRecording: state.pauseShortcuts,
                                      onChange: { state.setLauncherShortcut($0 ?? .launcher) })
                 }
                 .disabled(!Settings.launcher)
-                if state.launcherKeyTaken { WarningLine(text: "Сочетание занято другой программой") }
+                if Settings.launcher, let conflict = state.conflict(Settings.launcherShortcut, of: SettingsPane.launcher.id,
+                                                                    taken: state.launcherKeyTaken) {
+                    WarningLine(text: conflict)
+                }
             }
             SettingsGroup("Искать") {
                 SettingsToggle("Программы", isOn: state.bind({ Settings.launcherApps }, { Settings.launcherApps = $0 }))
@@ -627,7 +701,7 @@ struct LauncherPane: View {
                          load: { Settings.quicklinks }, save: { Settings.quicklinks = $0 })
             PairsSection(title: "Свои команды", first: L("название"), second: L("команда для zsh"),
                          load: { Settings.customCommands }, save: { Settings.customCommands = $0 })
-            LauncherItemsSection(launcher: state.model.launcher)
+            LauncherItemsSection(state: state, launcher: state.model.launcher)
             SettingsGroup {
                 SettingsRow("История запусков") {
                     Button("Очистить") { state.model.launcher.clearHistory() }
@@ -676,6 +750,7 @@ struct PairsSection: View {
 /// Every app, pane and command with its alias and own shortcut. Hundreds of rows: they are built lazily, only
 /// the ones that scroll into view (each has a text field and a shortcut recorder).
 struct LauncherItemsSection: View {
+    @ObservedObject var state: SettingsState
     @ObservedObject var launcher: Launcher
     @State private var filter = ""
     @State private var revision = 0
@@ -693,18 +768,19 @@ struct LauncherItemsSection: View {
             }
             LazyVStack(spacing: 0) {
                 ForEach(items) { item in
+                    let shortcut = keys[item.id].flatMap(Shortcut.init(stored:))
                     SettingsLine {
                         HStack(spacing: 10) {
                             LaunchIcon(item: item, icon: launcher.icon(for: item), size: 20)
                             Text(item.title).lineLimit(1)
                             Spacer(minLength: 8)
                             AliasField(alias: aliases[item.id] ?? "") { launcher.setAlias($0, for: item.id); revision += 1 }
-                            ShortcutRecorder(shortcut: keys[item.id].flatMap(Shortcut.init(stored:)), fallback: nil,
-                                             onRecording: { launcher.pauseHotkeys($0) },
-                                             onChange: { launcher.setHotkey($0, for: item.id); revision += 1 })
-                            if launcher.takenHotkeys.contains(item.id) {
+                            ShortcutRecorder(shortcut: shortcut, fallback: nil, onRecording: state.pauseShortcuts,
+                                             onChange: { state.setItemShortcut($0, for: item.id); revision += 1 })
+                            if let shortcut, let conflict = state.conflict(shortcut, of: item.id,
+                                                                           taken: launcher.takenHotkeys.contains(item.id)) {
                                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.attention)
-                                    .help("Сочетание занято другой программой")
+                                    .help(conflict)
                             }
                         }
                     }
@@ -737,13 +813,8 @@ struct AliasField: View {
 
 struct AIPane: View {
     @ObservedObject var assistant: Assistant
-    @State private var key = ""
-    @State private var hasKey = Keychain.exists("anthropic")
     @State private var provider = Settings.aiProvider
     @State private var tested: String?
-
-    private static let models = [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
-                                 ("claude-haiku-5-5", "Claude Haiku 5.5")]
 
     var body: some View {
         SettingsPage(pane: .ai) {
@@ -753,29 +824,11 @@ struct AIPane: View {
                 }
                 .onChange(of: provider) { _, new in Settings.aiProvider = new; tested = nil }
                 switch provider {
-                case .claudeCode:
-                    SettingsRow("Claude Code") {
-                        StatusText(ok: Assistant.claudeBinary != nil, yes: L("Найден"), no: L("Не установлен"))
-                    }
+                case .claudeCode: ClaudeCodeRow()
                 case .anthropic:
-                    SettingsRow("Ключ API") {
-                        HStack(spacing: 8) {
-                            SecureField(hasKey ? L("сохранён в Связке ключей") : "sk-ant-…", text: $key)
-                                .textFieldStyle(.roundedBorder).frame(width: 220)
-                            Button("Сохранить") {
-                                Keychain.save(key.trimmingCharacters(in: .whitespaces), for: "anthropic")
-                                hasKey = Keychain.exists("anthropic")
-                                key = ""
-                            }
-                            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                            if hasKey {
-                                Button { Keychain.save(nil, for: "anthropic"); hasKey = false } label: { Image(systemName: "trash") }
-                                    .buttonStyle(.borderless).help("Удалить ключ")
-                            }
-                        }
-                    }
+                    ClaudeKeyRow()
                     SettingsPicker("Модель", selection: Binding(get: { Settings.aiModel }, set: { Settings.aiModel = $0; tested = nil })) {
-                        ForEach(Self.models, id: \.0) { Text($0.1).tag($0.0) }
+                        ForEach(Assistant.models, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 case .apple:
                     SettingsRow("Модель Apple") {
@@ -804,6 +857,42 @@ struct AIPane: View {
                     SettingsLine { Label(action.title, systemImage: action.symbol).font(.system(size: 13)) }
                 }
             }
+        }
+    }
+}
+
+/// Whether Claude Code is on this Mac: questions and translations go through the person's subscription.
+struct ClaudeCodeRow: View {
+    var body: some View {
+        SettingsRow("Claude Code") {
+            StatusText(ok: Assistant.claudeBinary != nil, yes: L("Найден"), no: L("Не установлен"))
+        }
+    }
+}
+
+/// The API key, one for questions and translations.
+struct ClaudeKeyRow: View {
+    @State private var key = ""
+    @State private var hasKey = Keychain.exists("anthropic")
+
+    var body: some View {
+        SettingsRow("Ключ API") {
+            HStack(spacing: 8) {
+                SecureField(hasKey ? L("сохранён в Связке ключей") : "sk-ant-…", text: $key)
+                    .textFieldStyle(.roundedBorder).frame(width: 220)
+                Button("Сохранить") {
+                    Keychain.save(key.trimmingCharacters(in: .whitespaces), for: "anthropic")
+                    hasKey = Keychain.exists("anthropic")
+                    key = ""
+                }
+                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+                if hasKey {
+                    Button { Keychain.save(nil, for: "anthropic"); hasKey = false } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).help("Удалить ключ")
+                }
+            }
+            // Without it a short label ("Save") lost its room to the empty space of the row.
+            .fixedSize()
         }
     }
 }
@@ -1086,10 +1175,13 @@ struct DictationPane: View {
             SettingsGroup("Управление") {
                 SettingsRow("Сочетание клавиш") {
                     ShortcutRecorder(shortcut: Settings.dictationShortcut, fallback: .dictation, modifierAlone: true,
-                                     onRecording: { dictation.paused = $0 },
+                                     onRecording: state.pauseShortcuts,
                                      onChange: { state.setDictationShortcut($0 ?? .dictation) })
                 }
-                if dictation.shortcutTaken { WarningLine(text: "Сочетание занято другой программой") }
+                if Settings.dictation, let conflict = state.conflict(Settings.dictationShortcut, of: SettingsPane.dictation.id,
+                                                                     taken: dictation.shortcutTaken) {
+                    WarningLine(text: conflict)
+                }
                 SettingsPicker("Как включать", selection: state.bind({ Settings.dictationMode }, { Settings.dictationMode = $0 })) {
                     ForEach(Dictation.Mode.allCases) { Text($0.title(for: Settings.dictationShortcut)).tag($0) }
                 }
@@ -1148,6 +1240,101 @@ struct DictationPane: View {
 
     private static func size(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+/// The languages one can speak into, each with its own shortcut, and who translates (`Dictation`, `Translator`).
+struct TranslationPane: View {
+    @ObservedObject var state: SettingsState
+    @ObservedObject var dictation: Dictation
+    @State private var provider = Settings.translationProvider
+    /// The language added last: its shortcut is recorded at once.
+    @State private var added: String?
+    /// A combination that was not accepted for this language: something in Nook already has it.
+    @State private var refused: (code: String, shortcut: Shortcut)?
+
+    var body: some View {
+        SettingsPage(pane: .translation) {
+            SettingsGroup("Языки", footer: "Нажмите сочетание, скажите и нажмите его ещё раз или ↩. Или держите его, пока говорите. Esc отменяет.") {
+                ForEach(Settings.translations) { item in
+                    row(item)
+                    if let conflict = conflict(item) { WarningLine(text: conflict) }
+                }
+                SettingsLine { addMenu }
+            }
+            if !Settings.dictationModel.isInstalled || !state.accessibility {
+                SettingsGroup {
+                    if !Settings.dictationModel.isInstalled {
+                        SettingsRow("Модель речи не скачана", subtitle: "Речь распознаёт та же модель, что и в диктовке") {
+                            Button("Диктовка…") { state.pane = .dictation }
+                        }
+                    }
+                    if !state.accessibility {
+                        SettingsRow("Нужен Универсальный доступ", subtitle: "Без него готовый текст придётся вставлять самому: ⌘V") {
+                            Button("Открыть…") { state.askAccessibility() }
+                        }
+                    }
+                }
+            }
+            SettingsGroup("Кто переводит", footer: "Голос остаётся на этом Mac, в Claude уходит только текст. Говорить можно на европейских языках, с моделью «Живая» — и на многих других.") {
+                SettingsPicker("Переводит", selection: $provider) {
+                    ForEach([AIProvider.claudeCode, .anthropic]) { Text($0.title).tag($0) }
+                }
+                .onChange(of: provider) { _, new in Settings.translationProvider = new }
+                if provider == .claudeCode { ClaudeCodeRow() } else { ClaudeKeyRow() }
+                SettingsPicker("Модель", subtitle: L("Haiku быстрее, но чаще ошибается. Opus точнее, но медленнее"),
+                               selection: state.bind({ Settings.translationModel }, { Settings.translationModel = $0 })) {
+                    ForEach(Assistant.models, id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
+        }
+    }
+
+    private func row(_ item: Translation) -> some View {
+        let name = Translation.ownName(item.code), title = Translation.title(item.code)
+        return SettingsLine {
+            HStack(spacing: 10) {
+                Text(Translation.flag(item.code)).font(.system(size: 20)).frame(width: 26).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.system(size: 13))
+                    if title != name { Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 12)
+                ShortcutRecorder(shortcut: item.shortcut, fallback: item.shortcut, recordsAtOnce: added == item.code,
+                                 onRecording: state.pauseShortcuts,
+                                 onChange: { shortcut in
+                                     guard let shortcut else { return }
+                                     refused = state.setTranslationShortcut(shortcut, for: item.code) ? nil : (item.code, shortcut)
+                                 })
+                Button { state.removeTranslation(item.code) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless).help("Убрать язык")
+            }
+            // A name without a second line keeps the row as tall as the others.
+            .frame(minHeight: 32)
+        }
+    }
+
+    private var addMenu: some View {
+        let used = Set(Settings.translations.map(\.code))
+        return Menu {
+            ForEach(Translation.all.filter { !used.contains($0.code) }, id: \.code) { language in
+                Button { added = language.code; refused = nil; state.addTranslation(language.code) } label: {
+                    Text(verbatim: "\(Translation.flag(language.code)) \(language.title)")
+                }
+            }
+        } label: {
+            Label("Добавить язык", systemImage: "plus")
+        }
+        .fixedSize()
+    }
+
+    /// Why a combination was not accepted, or why the language's own one does not work any more.
+    private func conflict(_ item: Translation) -> String? {
+        if let refused, refused.code == item.code,
+           let conflict = state.conflict(refused.shortcut, of: item.code, taken: false) { return conflict }
+        return item.shortcut.flatMap {
+            state.conflict($0, of: item.code, taken: dictation.languagesTaken.contains(item.code))
+        }
     }
 }
 

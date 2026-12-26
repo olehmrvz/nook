@@ -97,7 +97,13 @@ final class Assistant: ObservableObject {
     @Published private(set) var failure: String?
 
     private var request: Task<Void, Never>?
-    private var process: Process?
+    private var run: ClaudeCodeRun?
+    /// Each question gets a number; an answer to an earlier one is dropped.
+    private var asked = 0
+
+    /// Models to choose from: the API key route here, both routes for the spoken translation.
+    static let models = [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+                         ("claude-haiku-5-5", "Claude Haiku 5.5")]
 
     /// `claude` from its usual install places (a GUI app has no shell PATH).
     static var claudeBinary: String? {
@@ -141,29 +147,40 @@ final class Assistant: ObservableObject {
         answer = ""
         failure = nil
         working = true
+        let current = asked
         let finish: (Result<String, Error>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.asked == current else { return }
                 self.working = false
                 if case .failure(let error) = result { self.failure = error.localizedDescription }
                 done?(result)
             }
         }
-        let append: (String) -> Void = { [weak self] piece in DispatchQueue.main.async { self?.answer += piece } }
+        let append: (String) -> Void = { [weak self] piece in
+            DispatchQueue.main.async { if let self, self.asked == current { self.answer += piece } }
+        }
         switch Settings.aiProvider {
-        case .claudeCode: runClaudeCode(prompt, system: system, effort: effort, append: append, finish: finish)
+        case .claudeCode:
+            var options = ["--setting-sources", "project"]
+            if let system { options += ["--append-system-prompt", system] }
+            if let effort { options += ["--effort", effort] }
+            run = ClaudeCodeRun(options, append: append, finish: finish)
+            run?.send(Data(prompt.utf8))
         case .anthropic:
-            request = Task { await self.runAPI(prompt, system: system, effort: effort, append: append, finish: finish) }
+            request = Task {
+                finish(await Self.askAPI(prompt, model: Settings.aiModel, system: system, effort: effort, append: append))
+            }
         case .apple:
             request = Task { await self.runApple(prompt, system: system, append: append, finish: finish) }
         }
     }
 
     func cancel() {
+        asked += 1
         request?.cancel()
         request = nil
-        process?.terminate()
-        process = nil
+        run?.stop()
+        run = nil
         if working { working = false }
     }
 
@@ -179,80 +196,25 @@ final class Assistant: ObservableObject {
         var errorDescription: String? { message }
     }
 
-    // MARK: Claude Code
-
-    /// `claude -p` without the user's settings (so no hooks: the call never shows up as an agent session in the
-    /// notch), no tools, nothing saved. The text goes in on stdin, not in the arguments other processes can read.
-    private func runClaudeCode(_ prompt: String, system: String?, effort: String?,
-                               append: @escaping (String) -> Void, finish: @escaping (Result<String, Error>) -> Void) {
-        guard let binary = Self.claudeBinary else { return finish(.failure(Failure(message: L("Claude Code не найден")))) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binary)
-        var arguments = ["-p", "--setting-sources", "project", "--no-session-persistence", "--tools", "",
-                         "--output-format", "stream-json", "--include-partial-messages", "--verbose"]
-        if let system { arguments += ["--append-system-prompt", system] }
-        if let effort { arguments += ["--effort", effort] }
-        process.arguments = arguments
-        process.currentDirectoryURL = supportDir
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        var buffer = Data()
-        var text = ""
-        var resultError: String?
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
-            buffer.append(chunk)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[..<newline]
-                buffer.removeSubrange(...newline)
-                guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                if json["type"] as? String == "stream_event", let event = json["event"] as? [String: Any],
-                   event["type"] as? String == "content_block_delta", let delta = event["delta"] as? [String: Any],
-                   delta["type"] as? String == "text_delta", let piece = delta["text"] as? String {
-                    text += piece
-                    append(piece)
-                } else if json["type"] as? String == "result", json["is_error"] as? Bool == true {
-                    resultError = json["result"] as? String ?? L("Claude Code не ответил")
-                }
-            }
-        }
-        process.terminationHandler = { finished in
-            output.fileHandleForReading.readabilityHandler = nil
-            if let resultError { return finish(.failure(Failure(message: resultError))) }
-            if finished.terminationStatus != 0 && text.isEmpty {
-                return finish(.failure(Failure(message: L("Claude Code завершился с кодом \(finished.terminationStatus)"))))
-            }
-            finish(.success(text))
-        }
-        do {
-            try process.run()
-        } catch {
-            return finish(.failure(error))
-        }
-        self.process = process
-        input.fileHandleForWriting.write(Data(prompt.utf8))
-        try? input.fileHandleForWriting.close()
-    }
-
     // MARK: Claude API
 
-    /// The Messages API, streamed (server-sent events). Fallback on a refusal is on (`fallbacks: "default"`).
-    private func runAPI(_ prompt: String, system: String?, effort: String?,
-                        append: @escaping (String) -> Void, finish: @escaping (Result<String, Error>) -> Void) async {
-        guard let key = Keychain.read("anthropic") else { return finish(.failure(Failure(message: L("Нет ключа Claude API")))) }
+    /// The Messages API, streamed (server-sent events). Fallback on a refusal is on (`fallbacks: "default"`), except for
+    /// Haiku, which does not take it.
+    static func askAPI(_ prompt: String, model: String, system: String?, effort: String?,
+                       append: (String) -> Void = { _ in }) async -> Result<String, Error> {
+        guard let key = Keychain.read("anthropic") else { return .failure(Failure(message: L("Нет ключа Claude API"))) }
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-        request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
         var body: [String: Any] = [
-            "model": Settings.aiModel, "max_tokens": 64000, "stream": true, "fallbacks": "default",
-            "messages": [["role": "user", "content": prompt]],
+            "model": model, "max_tokens": 64000, "stream": true, "messages": [["role": "user", "content": prompt]],
         ]
+        if !model.contains("haiku") {
+            request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+            body["fallbacks"] = "default"
+        }
         if let system { body["system"] = system }
         if let effort { body["output_config"] = ["effort": effort] }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -275,24 +237,24 @@ final class Assistant: ObservableObject {
                     }
                 case "message_delta":
                     if (event["delta"] as? [String: Any])?["stop_reason"] as? String == "refusal" {
-                        return finish(.failure(Failure(message: L("Модель отказалась отвечать на этот запрос"))))
+                        return .failure(Failure(message: L("Модель отказалась отвечать на этот запрос")))
                     }
                 case "error":
                     let message = (event["error"] as? [String: Any])?["message"] as? String ?? L("Ошибка Claude API")
-                    return finish(.failure(Failure(message: message)))
+                    return .failure(Failure(message: message))
                 default: break
                 }
             }
             if status != 200 {
                 let json = try? JSONSerialization.jsonObject(with: Data(errorBody.utf8)) as? [String: Any]
                 let message = (json?["error"] as? [String: Any])?["message"] as? String ?? L("Claude API: код \(status)")
-                return finish(.failure(Failure(message: status == 401 ? L("Ключ Claude API не подошёл") : message)))
+                return .failure(Failure(message: status == 401 ? L("Ключ Claude API не подошёл") : message))
             }
-            finish(.success(text))
+            return .success(text)
         } catch is CancellationError {
-            finish(.failure(Failure(message: L("Отменено"))))
+            return .failure(Failure(message: L("Отменено")))
         } catch {
-            finish(.failure(error))
+            return .failure(error)
         }
     }
 
@@ -317,6 +279,124 @@ final class Assistant: ObservableObject {
         }
         #endif
         finish(.failure(Failure(message: Self.appleStatus ?? L("Модель Apple недоступна"))))
+    }
+}
+
+/// One `claude -p` request: no tools, nothing saved, and without the user's settings (so no hooks: the call never shows up
+/// as an agent session in the notch). The process starts at once and may wait for its text, so a text that is still being
+/// spoken does not pay for the start. Main thread only; the answers come there too: `append` with each piece, `finish` once,
+/// neither after `stop()`.
+final class ClaudeCodeRun {
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private var append: ((String) -> Void)?
+    private var finish: ((Result<String, Error>) -> Void)?
+
+    /// Starts the process and reads its lines; the fields below belong to it.
+    private let queue = DispatchQueue(label: "nook.claude", qos: .userInitiated)
+    private var buffer = Data()
+    private var text = ""
+    private var complete = false
+    private var ended = false
+
+    init(_ options: [String], append: @escaping (String) -> Void = { _ in },
+         finish: @escaping (Result<String, Error>) -> Void) {
+        self.append = append
+        self.finish = finish
+        queue.async { self.start(options) }
+    }
+
+    /// The text goes in on stdin, not in the arguments other processes can read.
+    func send(_ data: Data) {
+        queue.async { [process, input] in
+            guard process.isRunning else { return }
+            // Not on this queue: a text larger than the pipe waits until the process reads it.
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? input.fileHandleForWriting.write(contentsOf: data)
+                try? input.fileHandleForWriting.close()
+            }
+        }
+    }
+
+    func stop() {
+        append = nil
+        finish = nil
+        queue.async { if self.process.isRunning { self.process.terminate() } }
+    }
+
+    private func start(_ options: [String]) {
+        guard let binary = Assistant.claudeBinary else {
+            return end(.failure(Assistant.Failure(message: L("Claude Code не найден"))))
+        }
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["-p", "--no-session-persistence", "--tools", "", "--output-format", "stream-json",
+                             "--include-partial-messages", "--verbose"] + options
+        process.currentDirectoryURL = supportDir
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty { handle.readabilityHandler = nil } else { self.queue.async { self.take(chunk) } }
+        }
+        process.terminationHandler = { process in
+            // Its last lines may still be on their way through the pipe.
+            self.queue.asyncAfter(deadline: .now() + 0.3) {
+                self.output.fileHandleForReading.readabilityHandler = nil
+                process.terminationHandler = nil
+                let status = process.terminationStatus
+                if status == 0 && !self.text.isEmpty { return self.end(.success(self.text)) }
+                self.end(.failure(Assistant.Failure(message: status == 0 ? L("Claude Code не ответил")
+                                                                         : L("Claude Code завершился с кодом \(status)"))))
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            process.terminationHandler = nil
+            end(.failure(error))
+        }
+    }
+
+    private func take(_ chunk: Data) {
+        buffer.append(chunk)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[..<newline]
+            buffer.removeSubrange(...newline)
+            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            if json["type"] as? String == "result" {
+                let answer = json["result"] as? String
+                if json["is_error"] as? Bool == true {
+                    end(.failure(Assistant.Failure(message: answer ?? L("Claude Code не ответил"))))
+                } else {
+                    end(.success(answer ?? text))
+                }
+            } else if json["type"] as? String == "stream_event", let event = json["event"] as? [String: Any] {
+                let delta = event["delta"] as? [String: Any]
+                switch event["type"] as? String {
+                case "content_block_delta":
+                    guard delta?["type"] as? String == "text_delta", let piece = delta?["text"] as? String else { continue }
+                    text += piece
+                    DispatchQueue.main.async { self.append?(piece) }
+                case "message_delta": complete = delta?["stop_reason"] as? String == "end_turn"
+                // The text is complete; the process itself needs up to 0.7 s more to end.
+                case "message_stop": if complete { end(.success(text)) }
+                default: break
+                }
+            }
+        }
+    }
+
+    private func end(_ result: Result<String, Error>) {
+        guard !ended else { return }
+        ended = true
+        DispatchQueue.main.async {
+            self.finish?(result)
+            self.append = nil
+            self.finish = nil
+        }
     }
 }
 
